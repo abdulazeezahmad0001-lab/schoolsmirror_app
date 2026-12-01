@@ -24,6 +24,7 @@ dependencies:
   camera: ^0.11.0+2
   geolocator: ^13.0.1
   image: ^4.2.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -31,20 +32,27 @@ dev_dependencies:
   flutter_launcher_icons: ^0.13.1
   flutter_native_splash: ^2.4.1
 
-# ─── LAUNCHER ICONS CONFIGURATION ───
+# Android/iOS launcher icon generation.
 flutter_launcher_icons:
   android: "launcher_icon"
   ios: true
-  image_path: "assets/images/logo.png"
+  image_path: "assets/images/launcher_icon.png"
   min_sdk_android: 21
+  adaptive_icon_background: "#0A1929"
+  adaptive_icon_foreground: "assets/images/launcher_foreground.png"
+  remove_alpha_ios: true
 
-# ─── SPLASH SCREEN CONFIGURATION ───
+# Native launch screen: logo only. The Flutter welcome screen then displays
+# "Welcome to Schoolsmirror" while local app settings are prepared.
 flutter_native_splash:
   color: "#0A1929"
-  image: assets/images/logo.png
+  image: assets/images/splash_logo.png
+  android: true
+  ios: true
   android_12:
-    image: assets/images/logo.png
     color: "#0A1929"
+    image: assets/images/splash_logo.png
+    icon_background_color: "#0A1929"
 
 flutter:
   uses-material-design: true
