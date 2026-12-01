@@ -10,6 +10,7 @@ import 'sm_ui.dart';
 import 'student_api.dart';
 import 'student_assignments_screen.dart';
 import 'student_profile_screen.dart';
+import 'student_results_screen.dart';
 
 class StudentHome extends StatefulWidget {
   const StudentHome({super.key});
@@ -236,6 +237,10 @@ class _DashboardTabState extends State<_DashboardTab> {
     }
   }
 
+  void _openResults() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => StudentResultsScreen(token: widget.token)));
+  }
+
   String get _greeting {
     final h = DateTime.now().hour;
     return h < 12 ? 'Good morning' : (h < 17 ? 'Good afternoon' : 'Good evening');
@@ -326,6 +331,24 @@ class _DashboardTabState extends State<_DashboardTab> {
             ),
           ]),
         ),
+        const SizedBox(height: 14),
+        // RESULT button
+        SmPress(
+          onTap: _openResults,
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(gradient: SM.hot, borderRadius: BorderRadius.circular(24), boxShadow: [BoxShadow(color: SM.a(SM.orange, .4), blurRadius: 22, offset: const Offset(0, 10))]),
+            child: const Row(children: [
+              Icon(Icons.workspace_premium_rounded, color: Colors.white, size: 34),
+              SizedBox(width: 14),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Check my result', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
+                Text('Use your ID number, Serial PIN and PIN', style: TextStyle(color: Color(0xFFFFF1E0), fontSize: 12.5)),
+              ])),
+              Icon(Icons.arrow_forward_rounded, color: Colors.white),
+            ]),
+          ),
+        ),
         const SizedBox(height: 16),
         // stats
         GridView.count(
@@ -339,7 +362,7 @@ class _DashboardTabState extends State<_DashboardTab> {
             _tile('Assignments', SmCount(total, style: _big), Icons.assignment_rounded, SM.brand, SM.blueLight, () => widget.onGoto(1)),
             _tile('Pending', SmCount(pending, style: _big), Icons.hourglass_top_rounded, SM.hot, SM.orange, () => widget.onGoto(1)),
             _tile('Upcoming exams', SmCount(exams, style: _big), Icons.menu_book_rounded, SM.violet2, SM.violet, null),
-            _tile('Latest result', Text(stStr(st['latest_result']).isEmpty ? 'Not available yet' : stStr(st['latest_result']), maxLines: 2, style: const TextStyle(color: SM.text, fontSize: 14.5, fontWeight: FontWeight.w800, height: 1.25)), Icons.insights_rounded, SM.cyan2, SM.cyan, null),
+            _tile('Latest result', Text(stStr(st['latest_result']).isEmpty ? 'Not available yet' : stStr(st['latest_result']), maxLines: 2, style: const TextStyle(color: SM.text, fontSize: 14.5, fontWeight: FontWeight.w800, height: 1.25)), Icons.insights_rounded, SM.cyan2, SM.cyan, _openResults),
           ],
         ),
         // activity

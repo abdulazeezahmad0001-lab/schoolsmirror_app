@@ -768,10 +768,15 @@ class _FlutterResultUploadScreenState extends State<FlutterResultUploadScreen> w
           });
     });
     final n = (await _Store.bundleIndex()).length;
+    final firstTime = _bundleCount == 0 && n > 0;
     if (mounted) setState(() {
           _prepping = false;
           _bundleCount = n;
         });
+    if (mounted && firstTime) {
+      smAlert(context, 'Offline data ready ✔', '$n class${n == 1 ? '' : 'es'} were downloaded to this phone. You can now open students and enter scores even with no internet.',
+          icon: Icons.cloud_done_rounded, color: SM.green);
+    }
   }
 
   Map<String, String> _query(int page) => {
@@ -1039,6 +1044,7 @@ class _FlutterResultUploadScreenState extends State<FlutterResultUploadScreen> w
                       ),
                     ),
             ),
+            if (!_loading && _totalPages > 1) _pagerBar(),
           ]),
         ),
       ),
@@ -1251,6 +1257,23 @@ class _FlutterResultUploadScreenState extends State<FlutterResultUploadScreen> w
     }
     return AnimatedOpacity(opacity: _loadingList ? .5 : 1, duration: const Duration(milliseconds: 200), child: Column(children: _students.map(_studentTile).toList()));
   }
+
+  /// always-visible page switcher at the bottom of the student list
+  Widget _pagerBar() => Container(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        decoration: BoxDecoration(color: SM.a(SM.bg0, .94), border: Border(top: BorderSide(color: SM.glassLine))),
+        child: Row(children: [
+          Expanded(child: SmButton(label: 'Previous', icon: Icons.chevron_left_rounded, outline: true, height: 46, onTap: _page > 1 && !_loadingList ? () => _loadStudents(page: _page - 1) : null)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('Page $_page of $_totalPages', style: const TextStyle(color: SM.text, fontWeight: FontWeight.w800, fontSize: 13.5)),
+              Text('$_total students', style: const TextStyle(color: SM.muted, fontSize: 11.5)),
+            ]),
+          ),
+          Expanded(child: SmButton(label: 'Next', icon: Icons.chevron_right_rounded, height: 46, onTap: _page < _totalPages && !_loadingList ? () => _loadStudents(page: _page + 1) : null)),
+        ]),
+      );
 
   Widget _pageBtn(String label, int? page, {bool on = false}) => SmPress(
         onTap: page == null ? null : () => _loadStudents(page: page),
@@ -1468,54 +1491,18 @@ class _StudentPeriodScreenState extends State<_StudentPeriodScreen> {
   }
 
   void _openClassList() {
-    final cn = _str(_student['class_name']);
-    smSheet<void>(context, (ctx) => DraggableScrollableSheet(
-          expand: false,
-          initialChildSize: .8,
-          maxChildSize: .95,
-          minChildSize: .45,
-          builder: (_, sc) => SmSheetFrame(
-            title: 'Students in ${cn.isEmpty ? 'this class' : cn}',
-            subtitle: 'Tap a student to upload their results',
-            icon: Icons.groups_rounded,
-            child: _classStudents.isEmpty
-                ? const Center(child: Text('No other students found in this class', style: TextStyle(color: SM.muted)))
-                : ListView.builder(
-                    controller: sc,
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                    itemCount: _classStudents.length,
-                    itemBuilder: (_, i) {
-                      final s = _classStudents[i];
-                      final cur = _toInt(s['user_id']) == widget.studentId;
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: SmGlass(
-                          radius: 20,
-                          padding: const EdgeInsets.all(10),
-                          border: cur ? SM.a(SM.orange, .7) : null,
-                          color: cur ? SM.a(SM.orange, .10) : null,
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            if (cur) return;
-                            Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => _StudentPeriodScreen(token: widget.token, studentId: _toInt(s['user_id'])!, role: widget.role, studentInfo: s)));
-                          },
-                          child: Row(children: [
-                            SmAvatar(url: _str(s['image_url']), name: _str(s['fullname']), size: 44),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text(_str(s['fullname']), style: const TextStyle(color: SM.text, fontWeight: FontWeight.w700, fontSize: 14.5)),
-                                Text(_str(s['admission_number']).isEmpty ? 'No admission number' : _str(s['admission_number']), style: const TextStyle(color: SM.muted, fontSize: 12.5)),
-                              ]),
-                            ),
-                            if (cur) const SmPill('Current', color: SM.orange, filled: true),
-                          ]),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ));
+    smSheet<void>(
+      context,
+      (ctx) => _ClassListSheet(
+        title: 'Students in ${_str(_student['class_name']).isEmpty ? 'this class' : _str(_student['class_name'])}',
+        students: _classStudents,
+        currentId: widget.studentId,
+        onPick: (s) {
+          Navigator.pop(ctx);
+          Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => _StudentPeriodScreen(token: widget.token, studentId: _toInt(s['user_id'])!, role: widget.role, studentInfo: s)));
+        },
+      ),
+    );
   }
 
   // ───────────────────────────── BUILD ─────────────────────────────
@@ -2664,6 +2651,14 @@ class _TraitsSheetState extends State<_TraitsSheet> {
         }
         cache = true;
         if (d == null) {
+          // no class downloaded: the trait lists saved with the bootstrap still let the teacher rate offline
+          final boot = await _Store.get('boot');
+          if (boot is Map && boot['psychomotor'] is List && (boot['psychomotor'] as List).isNotEmpty) {
+            List<Map<String, dynamic>> defs(dynamic v) => _maps(v).map((t) => {'id': t['id'], 'name': t['name'], 'rating': 0}).toList();
+            d = {'student_name': '', 'traits_exist': false, 'can_edit': true, 'psychomotor': defs(boot['psychomotor']), 'affective': defs(boot['affective'])};
+          }
+        }
+        if (d == null) {
           if (!mounted) return;
           setState(() {
             _error = "You're offline and the traits list isn't saved on this phone yet. Open Result Upload once with internet.";
@@ -3057,18 +3052,33 @@ class _OfflineSheetState extends State<_OfflineSheet> {
       return;
     }
     setState(() => _busy = true);
+    // popup: the logo spins while the class downloads
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: SM.a(Colors.black, .7),
+      builder: (_) => const PopScope(canPop: false, child: Dialog(backgroundColor: Colors.transparent, elevation: 0, child: Center(child: SmLogoLoader(size: 130, label: 'Downloading class…')))),
+    );
     final r = await _Api.post(widget.token, 'offline_bundle', {'session_id': '$sess', 'term_id': '$term', 'class_id': '$cls'}, 90);
     if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop(); // close the spinning logo
     if (r['success'] == true) {
       final d = _map(r['data']);
       await _Store.saveBundle(d);
       await _reload();
       if (!mounted) return;
       setState(() => _busy = false);
-      smToast(context, 'Downloaded ${(d['students'] as List).length} students. You can now work offline.');
+      await smAlert(
+        context,
+        'Class downloaded ✔',
+        '${(d['students'] as List).length} students and ${(d['subjects'] as List).length} subjects of ${_str(d['class_name'])} '
+        '(${_str(d['session_name'])} · ${_str(d['term_name'])}) are saved on this phone.\n\nYou can now enter scores, comments and traits with no internet.',
+        icon: Icons.cloud_done_rounded,
+        color: SM.green,
+      );
     } else {
       setState(() => _busy = false);
-      smToast(context, _isNet(r) ? 'No internet connection. Connect and try again.' : '${r['message']}', kind: SmKind.error);
+      await smAlert(context, 'Download failed', _isNet(r) ? 'No internet connection. Connect and try again.' : '${r['message']}', icon: Icons.cloud_off_rounded, color: SM.rose);
     }
   }
 
@@ -3244,6 +3254,103 @@ class _QueueSheetState extends State<_QueueSheet> {
                   ),
           ),
           Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), child: SmButton(label: _busy ? 'Uploading…' : 'Sync now', icon: Icons.sync_rounded, loading: _busy, onTap: _items.isEmpty ? null : _sync)),
+        ]),
+      ),
+    );
+  }
+}
+
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  Class list — search + pages (12 per page)
+// ═════════════════════════════════════════════════════════════════════════════
+class _ClassListSheet extends StatefulWidget {
+  final String title;
+  final List<Map<String, dynamic>> students;
+  final int currentId;
+  final void Function(Map<String, dynamic> student) onPick;
+  const _ClassListSheet({required this.title, required this.students, required this.currentId, required this.onPick});
+
+  @override
+  State<_ClassListSheet> createState() => _ClassListSheetState();
+}
+
+class _ClassListSheetState extends State<_ClassListSheet> {
+  static const _per = 12;
+  int _page = 1;
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final all = widget.students.where((s) => _q.isEmpty || _str(s['fullname']).toLowerCase().contains(_q.toLowerCase()) || _str(s['admission_number']).toLowerCase().contains(_q.toLowerCase())).toList();
+    final pages = all.isEmpty ? 1 : ((all.length + _per - 1) ~/ _per);
+    final page = _page.clamp(1, pages);
+    final shown = all.skip((page - 1) * _per).take(_per).toList();
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: .85,
+      maxChildSize: .95,
+      minChildSize: .5,
+      builder: (_, sc) => SmSheetFrame(
+        title: widget.title,
+        subtitle: '${all.length} student${all.length == 1 ? '' : 's'} · tap one to upload results',
+        icon: Icons.groups_rounded,
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: TextField(
+              style: const TextStyle(color: SM.text, fontWeight: FontWeight.w600),
+              cursorColor: SM.orange,
+              decoration: smInput('Search name or admission number', icon: Icons.search_rounded, dense: true, accent: SM.orange),
+              onChanged: (v) => setState(() {
+                _q = v;
+                _page = 1;
+              }),
+            ),
+          ),
+          Expanded(
+            child: shown.isEmpty
+                ? const Center(child: Text('No students found', style: TextStyle(color: SM.muted)))
+                : ListView.builder(
+                    controller: sc,
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    itemCount: shown.length,
+                    itemBuilder: (_, i) {
+                      final s = shown[i];
+                      final cur = _toInt(s['user_id']) == widget.currentId;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: SmGlass(
+                          radius: 20,
+                          padding: const EdgeInsets.all(10),
+                          border: cur ? SM.a(SM.orange, .7) : null,
+                          color: cur ? SM.a(SM.orange, .10) : null,
+                          onTap: cur ? null : () => widget.onPick(s),
+                          child: Row(children: [
+                            SmAvatar(url: _str(s['image_url']), name: _str(s['fullname']), size: 44),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(_str(s['fullname']), style: const TextStyle(color: SM.text, fontWeight: FontWeight.w700, fontSize: 14.5)),
+                                Text(_str(s['admission_number']).isEmpty ? 'No admission number' : _str(s['admission_number']), style: const TextStyle(color: SM.muted, fontSize: 12.5)),
+                              ]),
+                            ),
+                            if (cur) const SmPill('Current', color: SM.orange, filled: true),
+                          ]),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          if (pages > 1)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+              child: Row(children: [
+                Expanded(child: SmButton(label: 'Previous', icon: Icons.chevron_left_rounded, outline: true, height: 44, onTap: page > 1 ? () => setState(() => _page = page - 1) : null)),
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: Text('$page / $pages', style: const TextStyle(color: SM.text, fontWeight: FontWeight.w800))),
+                Expanded(child: SmButton(label: 'Next', icon: Icons.chevron_right_rounded, height: 44, onTap: page < pages ? () => setState(() => _page = page + 1) : null)),
+              ]),
+            ),
         ]),
       ),
     );

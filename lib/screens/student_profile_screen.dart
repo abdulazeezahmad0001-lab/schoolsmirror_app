@@ -438,6 +438,10 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
           radius: 26,
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Column(children: [
+            ValueListenableBuilder<bool>(
+              valueListenable: AppTheme.dark,
+              builder: (_, dark, __) => _switch(dark ? Icons.dark_mode_rounded : Icons.light_mode_rounded, SM.violet, 'Dark mode', dark ? 'On — easier on the eyes at night' : 'Off — light appearance', dark, (v) => AppTheme.set(v)),
+            ),
             _switch(Icons.notifications_active_rounded, SM.orange, 'Push notifications', 'New assignments and published results', _pushOn, _togglePush),
             if (_pushOn) _tap(Icons.send_rounded, SM.cyan, 'Send a test notification', 'Check that this phone receives alerts', _testPush),
             if (_bioAvail) _switch(Icons.fingerprint_rounded, SM.green, 'Fingerprint login', _bioOn ? 'On — sign in with your fingerprint' : 'Sign in without typing your password', _bioOn, _toggleBio),
@@ -450,7 +454,7 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
           radius: 22,
           padding: const EdgeInsets.all(16),
           child: Row(children: [
-            Container(width: 40, height: 40, padding: const EdgeInsets.all(6), decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: ClipOval(child: Image.asset('assets/images/logo.png', fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.school_rounded, color: SM.blue)))),
+            Container(width: 40, height: 40, padding: const EdgeInsets.all(6), decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: ClipOval(child: const SmLogoImage())),
             const SizedBox(width: 12),
             const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('SchoolsMirror', style: TextStyle(color: SM.text, fontWeight: FontWeight.w800)), Text('Version $_appVersion', style: TextStyle(color: SM.muted, fontSize: 12.5))])),
           ]),

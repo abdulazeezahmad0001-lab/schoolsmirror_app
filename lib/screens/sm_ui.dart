@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class SM {
   // surfaces
@@ -40,6 +41,74 @@ class SM {
   static Color a(Color c, double o) => c.withAlpha((o.clamp(0.0, 1.0) * 255).round());
   static Color get glass => a(Colors.white, .07);
   static Color get glassLine => a(Colors.white, .12);
+}
+
+// ───────────────────────────── dark / light mode ─────────────────────────────
+// The whole app is designed dark. Light mode flips the finished picture (invert + hue-rotate 180°), which
+// turns navy into a light blue-grey and white text into dark text while keeping the brand hues.
+// Photos and the logo are wrapped in [SmKeepColors] so they are NOT flipped.
+class AppTheme {
+  static final ValueNotifier<bool> dark = ValueNotifier<bool>(true);
+
+  static Future<void> load() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      dark.value = p.getBool('theme_dark') ?? true;
+    } catch (_) {}
+  }
+
+  static Future<void> set(bool v) async {
+    dark.value = v;
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool('theme_dark', v);
+    } catch (_) {}
+  }
+}
+
+const List<double> _flipMatrix = [
+  0.574, -1.43, -0.144, 0, 255,
+  -0.426, -0.43, -0.144, 0, 255,
+  -0.426, -1.43, 0.856, 0, 255,
+  0, 0, 0, 1, 0,
+];
+
+/// wrap the whole app (MaterialApp.builder) in this
+class SmThemeShell extends StatelessWidget {
+  final Widget child;
+  const SmThemeShell({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppTheme.dark,
+      builder: (_, d, __) => d ? child : ColorFiltered(colorFilter: const ColorFilter.matrix(_flipMatrix), child: child),
+    );
+  }
+}
+
+/// keeps real colours (photos, logos) in light mode: flipping twice is the identity
+class SmKeepColors extends StatelessWidget {
+  final Widget child;
+  const SmKeepColors({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppTheme.dark,
+      builder: (_, d, __) => d ? child : ColorFiltered(colorFilter: const ColorFilter.matrix(_flipMatrix), child: child),
+    );
+  }
+}
+
+/// the school logo (never colour-flipped)
+class SmLogoImage extends StatelessWidget {
+  const SmLogoImage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return SmKeepColors(child: const SmLogoImage());
+  }
 }
 
 /// Student photo address. Accepts a full URL, "/uploads/x.jpg", "uploads/x.jpg" or just "x.jpg".
@@ -306,7 +375,29 @@ class SmTopBar extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
       child: Row(children: [
-        if (onBack != null) ...[SmIconBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: onBack), const SizedBox(width: 12)],
+        if (onBack != null) ...[
+          Tooltip(
+            message: 'Back to previous page',
+            child: Semantics(
+              label: 'Back to previous page',
+              button: true,
+              child: SmPress(
+                onTap: onBack,
+                child: Container(
+                  height: 44,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 14, 0),
+                  decoration: BoxDecoration(color: SM.glass, borderRadius: BorderRadius.circular(16), border: Border.all(color: SM.glassLine)),
+                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.arrow_back_ios_new_rounded, size: 17, color: SM.text),
+                    SizedBox(width: 6),
+                    Text('Back', style: TextStyle(color: SM.text, fontWeight: FontWeight.w700, fontSize: 13.5)),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+        ],
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: SM.text, fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: -.4)),
@@ -403,7 +494,7 @@ class SmAvatar extends StatelessWidget {
         padding: const EdgeInsets.all(1.5),
         decoration: const BoxDecoration(shape: BoxShape.circle, color: SM.bg1),
         child: ClipOval(
-          child: u.isEmpty
+          child: SmKeepColors(child: u.isEmpty
               ? fallback
               : Image.network(
                   u,
@@ -416,7 +507,7 @@ class SmAvatar extends StatelessWidget {
                       ? child
                       : Container(width: size, height: size, color: SM.a(Colors.white, .08), alignment: Alignment.center,
                           child: SizedBox(width: size * .3, height: size * .3, child: const CircularProgressIndicator(strokeWidth: 2, color: SM.blueLight))),
-                ),
+                )),
         ),
       ),
     );
@@ -476,7 +567,7 @@ class _SmLogoLoaderState extends State<SmLogoLoader> with TickerProviderStateMix
                 height: s * .70,
                 padding: EdgeInsets.all(s * .06),
                 decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: SM.a(Colors.black, .35), blurRadius: 18, offset: const Offset(0, 8))]),
-                child: ClipOval(child: Image.asset('assets/images/logo.png', fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.school_rounded, color: SM.blue, size: 46))),
+                child: ClipOval(child: const SmLogoImage()),
               ),
             ),
           ),

@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'firebase_options.dart';
 import 'api/api_client.dart';
+import 'services/app_flags.dart';
+import 'screens/sm_ui.dart';
 
 // Screen Imports
 import 'screens/login_screen.dart';
@@ -24,12 +25,15 @@ void main() async {
   // Push notifications: lets Firebase deliver messages while the app is closed or in the background
   FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
 
+  // dark / light mode chosen last time
+  await AppTheme.load();
+
   // Load saved token (if any)
   await ApiClient.loadToken();
 
-  // Check if user has seen onboarding
-  final prefs = await SharedPreferences.getInstance();
-  final bool hasSeenOnboarding = prefs.getBool('has_seen_onboarding') ?? false;
+  // Onboarding is only for a brand-new install. AppFlags remembers it even after logout
+  // (and anyone who has logged in before skips it).
+  final bool hasSeenOnboarding = await AppFlags.hasSeenOnboarding();
 
   runApp(SchoolsMirrorApp(hasSeenOnboarding: hasSeenOnboarding));
 }
@@ -44,6 +48,7 @@ class SchoolsMirrorApp extends StatelessWidget {
     return MaterialApp(
       title: 'SchoolsMirror',
       debugShowCheckedModeBanner: false,
+      builder: (context, child) => SmThemeShell(child: child ?? const SizedBox.shrink()),
 
       // Better scrolling & behavior on web
       scrollBehavior: kIsWeb

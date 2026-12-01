@@ -158,7 +158,12 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
 
   // ───────────────────────────── fingerprint login ─────────────────────────────
   Future<void> _biometricLogin() async {
-    if (!_bioEnrolled) return;
+    if (!_bioEnrolled) {
+      smAlert(context, 'Set up fingerprint login',
+          'Sign in with your password once. Right after that the app will offer to turn on fingerprint login for this phone.',
+          icon: Icons.fingerprint_rounded, color: SM.blueLight);
+      return;
+    }
     setState(() {
       _bioLoading = true;
       _bioStatus = 'Verifying fingerprint…';
@@ -253,7 +258,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       backgroundColor: SM.bg1,
       body: Stack(fit: StackFit.expand, children: [
         // slideshow background (unchanged)
-        const _AnimatedLoginBackground(),
+        const SmKeepColors(child: _AnimatedLoginBackground()),
         Container(color: SM.a(SM.bg0, .52)),
         Container(
           decoration: BoxDecoration(
@@ -302,7 +307,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
             _passField(),
             const SizedBox(height: 20),
             SmButton(label: _returning ? 'Continue' : 'Login', icon: Icons.arrow_forward_rounded, gradient: SM.hot, glow: SM.orange, height: 56, loading: _loading, onTap: _passwordLogin),
-            if (_bioEnrolled) ...[const SizedBox(height: 18), _fingerprint()],
+            if (_bioAvailable) ...[const SizedBox(height: 18), _fingerprint()],
             if (_returning) ...[
               const SizedBox(height: 14),
               Center(child: TextButton(onPressed: _notYou, child: const Text('Not you? Use another account', style: TextStyle(color: SM.muted, fontWeight: FontWeight.w600)))),
@@ -333,7 +338,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           child: Container(
             padding: const EdgeInsets.all(9),
             decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-            child: ClipOval(child: Image.asset('assets/images/logo.png', fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.school_rounded, color: SM.blue, size: 36))),
+            child: ClipOval(child: const SmLogoImage()),
           ),
         ),
       );
@@ -424,7 +429,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           ),
         ),
         const SizedBox(height: 8),
-        Text(_bioStatus ?? 'Use fingerprint', textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFE8EEFB), fontSize: 12.5, fontWeight: FontWeight.w600)),
+        Text(_bioStatus ?? (_bioEnrolled ? 'Use fingerprint' : 'Fingerprint — set up after your first login'), textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFE8EEFB), fontSize: 12.5, fontWeight: FontWeight.w600)),
       ]);
 }
 

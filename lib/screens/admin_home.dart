@@ -28,6 +28,10 @@ import 'dart:ui' show ImageFilter;
 import 'sm_ui.dart';
 import 'push_notification_service.dart';
 import 'flutter_results_overview_screen.dart'; // Result Overview / finalization (+ push)
+import 'package:url_launcher/url_launcher.dart';
+import 'flutter_pins_screen.dart'; // Generate PIN
+import 'flutter_vote_screen.dart'; // Vote portal
+import 'staff_profile_screen.dart'; // Profile + Settings (dark mode, notifications, fingerprint, password)
 
 // ═════════════════════════════════════════════════════════════════════
 //  THEME  (dark "Aurora Glass" — see sm_ui.dart)
@@ -151,9 +155,6 @@ const List<NavGroup> _navGroups = [
       leaves: [
         NavLeaf('Staff Attendance', Icons.groups, '/admin/staff-attendance'),
       ]),
-  NavGroup('Video Tutorial', Icons.ondemand_video, _kRose, leaves: [
-    NavLeaf('Add Tutorial', Icons.play_circle, '/admin/tutorials'),
-  ]),
   NavGroup('Payment Management', Icons.payments, _kGreen,
       roles: _adminRoles,
       leaves: [
@@ -177,8 +178,6 @@ const List<NavGroup> _navGroups = [
     NavLeaf('Student Attendance', Icons.how_to_reg, '/admin/fill-attendance',
         roles: _adminRoles),
     NavLeaf('Generate PIN', Icons.key, '/admin/generate-pin', roles: {_rAdmin}),
-    NavLeaf('Color Settings', Icons.color_lens, '/admin/color-settings',
-        roles: {_rAdmin}),
   ]),
   NavGroup('Vote Portal', Icons.how_to_vote, _kViolet,
       roles: {_rAdmin},
@@ -186,7 +185,7 @@ const List<NavGroup> _navGroups = [
       leaves: [
         NavLeaf('Vote Portal', Icons.how_to_vote, '/admin/vote', isNew: true),
       ]),
-  NavGroup('Settings', Icons.settings, _kMuted, roles: {_rAdmin}, leaves: [
+  NavGroup('Settings', Icons.settings, _kMuted, leaves: [
     NavLeaf('System Settings', Icons.build, '/admin/settings'),
     NavLeaf('Profile', Icons.person, '/admin/profile'),
   ]),
@@ -658,6 +657,12 @@ class _AdminHomeState extends State<AdminHome> {
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => FlutterAddHomeworkScreen(token: modToken),
       ));
+      // students are told about homework that was just published (push notification)
+      try {
+        final msg = await PushNotificationService.instance.notifyPendingAssignments(modToken);
+        if (mounted && msg.startsWith('Students were notified')) smToast(context, '🔔 $msg');
+        if (mounted && msg.startsWith('Push is not set up')) smToast(context, msg, kind: SmKind.warn);
+      } catch (_) {}
       return;
     }
 
@@ -750,17 +755,56 @@ class _AdminHomeState extends State<AdminHome> {
       return;
     }
 
-    // Try named route for every remaining menu item (no "coming soon")
-    try {
-      await Navigator.of(context).pushNamed(leaf.route);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(
-          content: Text('${leaf.title}: screen not registered yet. Add a route for ${leaf.route} in main.dart'),
-          duration: const Duration(seconds: 3),
-        ));
+    // ===== GENERATE PIN =====
+    if (leaf.route == '/admin/generate-pin') {
+      if (modToken == null || modToken.isEmpty) {
+        smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterPinsScreen(token: modToken)));
+      return;
+    }
+
+    // ===== VOTE PORTAL =====
+    if (leaf.route == '/admin/vote') {
+      if (modToken == null || modToken.isEmpty) {
+        smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterVoteScreen(token: modToken)));
+      return;
+    }
+
+    // ===== PROFILE / SETTINGS =====
+    if (leaf.route == '/admin/profile' || leaf.route == '/admin/settings') {
+      if (modToken == null || modToken.isEmpty) {
+        smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => StaffProfileScreen(token: modToken, settingsFirst: leaf.route == '/admin/settings')));
+      return;
+    }
+
+    // Everything else is still a website feature: tell the user, never throw them to the login screen
+    await _showWebOnly(leaf);
+  }
+
+  /// popup for features that are only on the website
+  Future<void> _showWebOnly(NavLeaf leaf) async {
+    final visit = await smConfirm(
+      context,
+      leaf.title,
+      'This feature is available on our website. Please visit the website to use it.',
+      yes: 'Visit website',
+      no: 'Back to previous page',
+      icon: Icons.language_rounded,
+    );
+    if (visit == true) {
+      try {
+        await launchUrl(Uri.parse('https://schoolsmirror.com'), mode: LaunchMode.externalApplication);
+      } catch (_) {
+        if (mounted) smToast(context, 'Could not open the website.', kind: SmKind.error);
+      }
     }
   }
 
@@ -999,7 +1043,7 @@ class _AdminHomeState extends State<AdminHome> {
               height: 74,
               padding: const EdgeInsets.all(9),
               decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: SM.a(Colors.black, .3), blurRadius: 16, offset: const Offset(0, 8))]),
-              child: ClipOval(child: Image.asset('assets/images/logo.png', fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.school_rounded, color: SM.blue, size: 34))),
+              child: ClipOval(child: const SmLogoImage()),
             ),
           ]),
         ),
@@ -1340,7 +1384,7 @@ class _AdminHomeState extends State<AdminHome> {
                   height: 58,
                   padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(shape: BoxShape.circle, gradient: const SweepGradient(colors: [Color(0xFFF7941D), Color(0xFFFF4D8D), Color(0xFF6C8CE0), Color(0xFF22D3EE), Color(0xFFF7941D)])),
-                  child: Container(padding: const EdgeInsets.all(7), decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: ClipOval(child: Image.asset('assets/images/logo.png', fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.school_rounded, color: SM.blue)))),
+                  child: Container(padding: const EdgeInsets.all(7), decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: ClipOval(child: const SmLogoImage())),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -1363,6 +1407,25 @@ class _AdminHomeState extends State<AdminHome> {
                 ),
                 for (final g in groups) _drawerGroup(g),
               ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: AppTheme.dark,
+                builder: (_, dark, __) => SmPress(
+                  onTap: () => AppTheme.set(!dark),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+                    decoration: BoxDecoration(color: SM.glass, borderRadius: BorderRadius.circular(18), border: Border.all(color: SM.glassLine)),
+                    child: Row(children: [
+                      Icon(dark ? Icons.dark_mode_rounded : Icons.light_mode_rounded, color: SM.violet, size: 22),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(dark ? 'Dark mode' : 'Light mode', style: const TextStyle(color: SM.text, fontWeight: FontWeight.w800, fontSize: 14.5))),
+                      Switch(value: dark, onChanged: (v) => AppTheme.set(v), activeColor: SM.violet),
+                    ]),
+                  ),
+                ),
+              ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),

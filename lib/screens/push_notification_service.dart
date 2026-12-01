@@ -172,6 +172,13 @@ class PushNotificationService {
     return '${r['message'] ?? 'No answer from the server'}';
   }
 
+  /// STAFF apps: call when the homework screen closes. The server announces every assignment created in the
+  /// last day that students have not been told about yet. Returns the server's message.
+  Future<String> notifyPendingAssignments(String authToken) async {
+    final r = await _PushApi.post(authToken, 'notify_pending_assignments');
+    return '${r['message'] ?? 'No answer from the server'}';
+  }
+
   /// Sends a test push to this user's own devices. Returns the server's message.
   Future<String> sendTest(String authToken) async {
     final r = await _PushApi.post(authToken, 'send_test');
