@@ -761,7 +761,7 @@ class _AdminHomeState extends State<AdminHome> {
         smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
         return;
       }
-      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterPinsScreen(token: modToken)));
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterPinsScreen(token: modToken!)));
       return;
     }
 
@@ -771,7 +771,7 @@ class _AdminHomeState extends State<AdminHome> {
         smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
         return;
       }
-      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterVoteScreen(token: modToken)));
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterVoteScreen(token: modToken!)));
       return;
     }
 
@@ -781,7 +781,7 @@ class _AdminHomeState extends State<AdminHome> {
         smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
         return;
       }
-      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => StaffProfileScreen(token: modToken, settingsFirst: leaf.route == '/admin/settings')));
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => StaffProfileScreen(token: modToken!, settingsFirst: leaf.route == '/admin/settings')));
       return;
     }
 
