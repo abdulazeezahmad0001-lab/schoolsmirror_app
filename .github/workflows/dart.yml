@@ -17,7 +17,7 @@ jobs:
         uses: actions/setup-java@v5
         with:
           distribution: 'zulu'
-          java-version: '21'   # AGP 9.3 lint calls Java 21 APIs (List.removeLast); JDK 17 crashes it
+          java-version: '21'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -31,13 +31,21 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
+      # Generate the Android/iOS app icons from the new logo.
+      - name: Generate launcher icons
+        run: dart run flutter_launcher_icons
+
+      # Generate the native Android/iOS launch screen resources.
+      - name: Generate native splash screen
+        run: dart run flutter_native_splash:create
+
       - name: Make gradlew executable
         run: chmod +x android/gradlew
 
       - name: Build APK
         shell: bash
         run: |
-          set -o pipefail   # without this, "| tee" hides a failed build and the step shows green
+          set -o pipefail
           flutter build apk --release 2>&1 | tee build.log
 
       - name: Show Build Error (If Failed)
