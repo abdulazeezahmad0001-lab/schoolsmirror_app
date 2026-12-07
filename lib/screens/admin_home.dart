@@ -1171,9 +1171,9 @@ class _AdminHomeState extends State<AdminHome> {
                 child: Column(
                   children: [
                     _bankRow('Bank', bankName),
-                    const Divider(height: 18, color: SM.glassLine),
+                    Divider(height: 18, color: SM.glassLine),
                     _bankRow('Account Name', accountName),
-                    const Divider(height: 18, color: SM.glassLine),
+                    Divider(height: 18, color: SM.glassLine),
                     _bankRow('Account Number', accountNumber, copyable: true),
                   ],
                 ),
