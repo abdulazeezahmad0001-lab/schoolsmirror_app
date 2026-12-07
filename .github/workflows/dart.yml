@@ -24,27 +24,6 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v5
 
-      # Fallback mirror for ALL Gradle builds, including Flutter's internal
-      # ':gradle' project that failed with HTTP 429 from Maven Central.
-      - name: Add Maven Central mirror
-        run: |
-          mkdir -p ~/.gradle/init.d
-          cat > ~/.gradle/init.d/mirror.gradle <<'EOF'
-          beforeSettings { settings ->
-              settings.pluginManagement.repositories {
-                  maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
-              }
-          }
-          allprojects {
-              buildscript.repositories {
-                  maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
-              }
-              repositories {
-                  maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
-              }
-          }
-          EOF
-
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
