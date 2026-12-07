@@ -8,7 +8,7 @@ on:
 jobs:
   build-android:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v5
@@ -19,9 +19,37 @@ jobs:
           distribution: 'zulu'
           java-version: '21'
 
+      # Caches ~/.gradle (including Flutter's own tooling dependencies) so
+      # most artifacts are not downloaded from Maven Central on every run.
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v5
+
+      # Fallback mirror for ALL Gradle builds, including Flutter's internal
+      # ':gradle' project that failed with HTTP 429 from Maven Central.
+      - name: Add Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'EOF'
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+              }
+          }
+          allprojects {
+              buildscript.repositories {
+                  maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+              }
+              repositories {
+                  maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+              }
+          }
+          EOF
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
+          # Recommended: pin the version from your last successful run, e.g.
+          # flutter-version: '3.XX.X'
           channel: 'stable'
           cache: true
 
@@ -31,7 +59,7 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
-      # Generate the Android/iOS app icons from the new logo.
+      # Generate the Android/iOS app icons from the logo.
       - name: Generate launcher icons
         run: dart run flutter_launcher_icons
 
@@ -42,11 +70,20 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x android/gradlew
 
+      # Retries with a real wait (Gradle's own retry waits only 100ms,
+      # which does nothing against a rate limit).
       - name: Build APK
         shell: bash
         run: |
           set -o pipefail
-          flutter build apk --release 2>&1 | tee build.log
+          for i in 1 2 3; do
+            if flutter build apk --release 2>&1 | tee build.log; then
+              exit 0
+            fi
+            echo "Build attempt $i failed. Waiting 60s before retrying..."
+            sleep 60
+          done
+          exit 1
 
       - name: Show Build Error (If Failed)
         if: failure()
