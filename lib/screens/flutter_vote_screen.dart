@@ -1,5 +1,5 @@
 // lib/screens/flutter_vote_screen.dart — Vote portal (mirrors vote.php)
-// settings (price per vote, deadline, notice, on/off), participants (teachers) with live vote counts, payments.
+// settings (deadline, notice, on/off), participants (teachers) with live vote counts, and who voted. Voting is free: no price.
 
 import 'package:flutter/material.dart';
 import 'sm_api.dart';
@@ -22,9 +22,7 @@ class _FlutterVoteScreenState extends State<FlutterVoteScreen> {
   Map<String, dynamic>? _settings;
   List<Map<String, dynamic>> _participants = [], _teachers = [], _payments = [];
   Map<String, dynamic> _totals = {};
-  double _charge = 5;
 
-  final _price = TextEditingController();
   final _notice = TextEditingController();
   DateTime? _deadline;
   bool _active = true;
@@ -37,7 +35,6 @@ class _FlutterVoteScreenState extends State<FlutterVoteScreen> {
 
   @override
   void dispose() {
-    _price.dispose();
     _notice.dispose();
     super.dispose();
   }
@@ -60,9 +57,7 @@ class _FlutterVoteScreenState extends State<FlutterVoteScreen> {
       _teachers = smMaps(d['teachers']);
       _payments = smMaps(d['payments']);
       _totals = smMap(d['totals']);
-      _charge = smDouble(d['platform_charge']) ?? 5;
       if (s != null) {
-        _price.text = (smDouble(s['price_per_vote']) ?? 0).toStringAsFixed(2);
         _notice.text = smStr(s['notice']);
         _deadline = DateTime.tryParse(smStr(s['deadline']).replaceFirst(' ', 'T'));
         _active = s['is_active'] == true;
@@ -71,8 +66,6 @@ class _FlutterVoteScreenState extends State<FlutterVoteScreen> {
       _loading = false;
     });
   }
-
-  double get _receive => (double.tryParse(_price.text) ?? 0) - _charge;
 
   Future<void> _pickDeadline() async {
     final now = DateTime.now();
@@ -91,13 +84,10 @@ class _FlutterVoteScreenState extends State<FlutterVoteScreen> {
   }
 
   Future<void> _save() async {
-    final price = double.tryParse(_price.text.trim()) ?? 0;
-    if (price < _charge) return smToast(context, 'The price must be at least ${smNaira(_charge)} (the platform charge).', kind: SmKind.error);
     if (_deadline == null) return smToast(context, 'Please choose the voting deadline.', kind: SmKind.error);
     FocusScope.of(context).unfocus();
     setState(() => _saving = true);
     final r = await _api.call(widget.token, 'update_settings', form: {
-      'price_per_vote': '$price',
       'deadline': '${_deadline!.year}-${_deadline!.month.toString().padLeft(2, '0')}-${_deadline!.day.toString().padLeft(2, '0')} ${_deadline!.hour.toString().padLeft(2, '0')}:${_deadline!.minute.toString().padLeft(2, '0')}:00',
       'notice': _notice.text.trim(),
       'is_active': _active ? '1' : '0',
@@ -142,7 +132,7 @@ class _FlutterVoteScreenState extends State<FlutterVoteScreen> {
                 const SizedBox(width: 8),
                 Expanded(child: SmChoice(label: 'Teachers', icon: Icons.emoji_events_rounded, color: SM.orange, selected: _tab == 1, onTap: () => setState(() => _tab = 1))),
                 const SizedBox(width: 8),
-                Expanded(child: SmChoice(label: 'Payments', icon: Icons.payments_rounded, color: SM.green, selected: _tab == 2, onTap: () => setState(() => _tab = 2))),
+                Expanded(child: SmChoice(label: 'Votes', icon: Icons.how_to_vote_rounded, color: SM.green, selected: _tab == 2, onTap: () => setState(() => _tab = 2))),
               ]),
             ),
             Expanded(
@@ -166,13 +156,7 @@ class _FlutterVoteScreenState extends State<FlutterVoteScreen> {
       Row(children: [
         _stat('Votes', '${smInt(_totals['votes']) ?? 0}', Icons.how_to_vote_rounded, SM.blueLight),
         const SizedBox(width: 10),
-        _stat('Revenue', smNaira(smDouble(_totals['revenue']) ?? 0), Icons.payments_rounded, SM.green),
-      ]),
-      const SizedBox(height: 10),
-      Row(children: [
-        _stat('Platform charges', smNaira(smDouble(_totals['platform_charges']) ?? 0), Icons.account_balance_rounded, SM.amber),
-        const SizedBox(width: 10),
-        _stat('You receive', smNaira(smDouble(_totals['net']) ?? 0), Icons.savings_rounded, SM.orange),
+        _stat('Teachers on ballot', '${_participants.length}', Icons.emoji_events_rounded, SM.orange),
       ]),
       const SizedBox(height: 14),
       SmGlass(
@@ -191,12 +175,6 @@ class _FlutterVoteScreenState extends State<FlutterVoteScreen> {
         radius: 26,
         padding: const EdgeInsets.all(18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Price per vote (₦)', style: TextStyle(color: SM.muted, fontWeight: FontWeight.w700, fontSize: 12.5)),
-          const SizedBox(height: 6),
-          TextField(controller: _price, keyboardType: const TextInputType.numberWithOptions(decimal: true), style: const TextStyle(color: SM.text, fontWeight: FontWeight.w800, fontSize: 18), cursorColor: SM.orange, decoration: smInput('e.g. 50', icon: Icons.payments_rounded, accent: SM.orange), onChanged: (_) => setState(() {})),
-          const SizedBox(height: 8),
-          Text('Platform charge ${smNaira(_charge)} per vote  ·  You receive ${smNaira(_receive < 0 ? 0 : _receive)}', style: TextStyle(color: _receive < 0 ? SM.rose : SM.green, fontSize: 12.5, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 16),
           const Text('Voting deadline', style: TextStyle(color: SM.muted, fontWeight: FontWeight.w700, fontSize: 12.5)),
           const SizedBox(height: 6),
           SmPress(
@@ -279,7 +257,7 @@ class _FlutterVoteScreenState extends State<FlutterVoteScreen> {
   // ───────────────────────────── payments ─────────────────────────────
   List<Widget> _paymentsTab() {
     if (_payments.isEmpty) {
-      return const [Padding(padding: EdgeInsets.symmetric(vertical: 60), child: Column(children: [Icon(Icons.receipt_long_rounded, size: 56, color: SM.faint), SizedBox(height: 10), Text('No payments yet', style: TextStyle(color: SM.text, fontWeight: FontWeight.w800, fontSize: 16)), SizedBox(height: 4), Text('Paid votes will appear here.', style: TextStyle(color: SM.muted))]))];
+      return const [Padding(padding: EdgeInsets.symmetric(vertical: 60), child: Column(children: [Icon(Icons.receipt_long_rounded, size: 56, color: SM.faint), SizedBox(height: 10), Text('No votes yet', style: TextStyle(color: SM.text, fontWeight: FontWeight.w800, fontSize: 16)), SizedBox(height: 4), Text('Votes will appear here once students vote.', style: TextStyle(color: SM.muted))]))];
     }
     return [
       for (final p in _payments)
@@ -296,7 +274,6 @@ class _FlutterVoteScreenState extends State<FlutterVoteScreen> {
                 Text('voted for ${smStr(p['teacher_name'])}', style: const TextStyle(color: SM.muted, fontSize: 12.5)),
                 Text('${smStr(p['idnumber'])} · ${smStr(p['date'])}', style: const TextStyle(color: SM.faint, fontSize: 11.5)),
               ])),
-              Text(smNaira(smDouble(p['amount_paid']) ?? 0), style: const TextStyle(color: SM.green, fontWeight: FontWeight.w900, fontSize: 15)),
             ]),
           ),
         ),

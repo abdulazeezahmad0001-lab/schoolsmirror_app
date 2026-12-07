@@ -16,7 +16,8 @@ class LastLogin {
 }
 
 class AppFlags {
-  static const _sec = FlutterSecureStorage();
+  static const _sec = FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
+  static const _t = Duration(seconds: 3); // a stuck phone-storage call must never freeze the app
   static const _kOnboard = 'has_seen_onboarding';
   static const _kId = 'last_login_id';
   static const _kName = 'last_login_name';
@@ -25,7 +26,7 @@ class AppFlags {
 
   static Future<String?> _secRead(String k) async {
     try {
-      return await _sec.read(key: k);
+      return await _sec.read(key: k).timeout(_t);
     } catch (_) {
       return null;
     }
@@ -33,7 +34,7 @@ class AppFlags {
 
   static Future<void> _secWrite(String k, String v) async {
     try {
-      await _sec.write(key: k, value: v);
+      await _sec.write(key: k, value: v).timeout(_t);
     } catch (_) {}
   }
 
@@ -100,9 +101,9 @@ class AppFlags {
       await p.remove(_kRole);
     } catch (_) {}
     try {
-      await _sec.delete(key: _kId);
-      await _sec.delete(key: _kName);
-      await _sec.delete(key: _kRole);
+      await _sec.delete(key: _kId).timeout(_t);
+      await _sec.delete(key: _kName).timeout(_t);
+      await _sec.delete(key: _kRole).timeout(_t);
     } catch (_) {}
   }
 

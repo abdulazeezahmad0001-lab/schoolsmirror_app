@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:ui';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../api/api_client.dart';
@@ -9,7 +10,8 @@ import 'sm_ui.dart';
 import 'push_notification_service.dart';
 
 /// Login: glass card over the slideshow, "welcome back" mode for returning users,
-/// fingerprint opt-in after the first password login, logo preloader while signing in.
+/// fingerprint button always shown on phones (turn it on after the first password login, or from the admin menu),
+/// logo preloader while signing in.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -24,7 +26,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
 
   bool _loading = false;
   bool _bioLoading = false;
-  bool _bioAvailable = false;
+  BioSupport _bioSupport = BioSupport.unsupported;
   bool _bioEnrolled = false;
   bool _obscure = true;
   bool _useOther = false; // "Not you?"
@@ -51,7 +53,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   }
 
   Future<void> _boot() async {
-    final last = await AppFlags.lastLogin();
+    var last = const LastLogin('', '', '');
+    try {
+      last = await AppFlags.lastLogin().timeout(const Duration(seconds: 6));
+    } catch (_) {}
     var hasTok = false;
     try {
       await ApiClient.loadToken();
@@ -68,17 +73,17 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
 
   Future<void> _initBiometric() async {
     try {
-      final available = await BiometricService.isAvailable();
-      final enrolled = available && await BiometricService.isEnrolled();
+      final support = await BiometricService.support();
+      final enrolled = support == BioSupport.ready && await BiometricService.isEnrolled();
       if (!mounted) return;
       setState(() {
-        _bioAvailable = available;
+        _bioSupport = support;
         _bioEnrolled = enrolled;
         if (enrolled) _bioStatus = 'Fingerprint is ready';
       });
       if (enrolled && _returning) {
         await Future.delayed(const Duration(milliseconds: 800));
-        if (mounted && !_loading) _biometricLogin();
+        if (mounted && !_loading && !_bioLoading) _biometricLogin();
       }
     } catch (_) {
       // biometrics are optional (web / unsupported phones)
@@ -125,19 +130,29 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     final data = result['data'] is Map ? Map<String, dynamic>.from(result['data']) : <String, dynamic>{};
     final role = '${data['role'] ?? ''}';
     final name = '${data['fullname'] ?? data['name'] ?? data['username'] ?? ''}'.trim();
-    await AppFlags.saveLastLogin(id: login, name: name.isNotEmpty ? name : (_last.id == login ? _last.name : ''), role: role);
+    // never let phone storage hold up signing in: remember the user in the background
+    unawaited(AppFlags.saveLastLogin(id: login, name: name.isNotEmpty ? name : (_last.id == login ? _last.name : ''), role: role).timeout(const Duration(seconds: 5), onTimeout: () {}).catchError((_) {}));
 
-    // new to fingerprint: ask once the password has been proven right
-    if (!viaBio && _bioAvailable && !_bioEnrolled && mounted) {
-      final yes = await smConfirm(context, 'Use fingerprint next time?',
-          'Sign in faster with your fingerprint or face. Your login details are kept encrypted on this phone only.',
-          yes: 'Enable', no: 'Not now', icon: Icons.fingerprint_rounded);
-      if (yes == true) {
-        try {
-          await BiometricService.enable(login, pass);
-          _bioEnrolled = true;
-        } catch (_) {
-          if (mounted) smToast(context, 'Could not turn on fingerprint on this phone.', kind: SmKind.warn);
+    // new to fingerprint: ask once the password has been proven right (unless the user switched it off on purpose)
+    if (!viaBio && _bioSupport == BioSupport.ready && !_bioEnrolled && mounted) {
+      var declined = false;
+      try {
+        declined = await AppFlags.bioPromptDeclined().timeout(const Duration(seconds: 3));
+      } catch (_) {}
+      if (!declined && mounted) {
+        final yes = await smConfirm(context, 'Use fingerprint next time?',
+            'Sign in faster with your fingerprint or face. Your login details are kept encrypted on this phone only. You can switch this off any time in the menu.',
+            yes: 'Enable', no: 'Not now', icon: Icons.fingerprint_rounded);
+        if (yes == true) {
+          try {
+            await BiometricService.enable(login, pass);
+            _bioEnrolled = true;
+            unawaited(AppFlags.setBioPromptDeclined(false).catchError((_) {}));
+          } catch (_) {
+            if (mounted) smToast(context, 'Could not turn on fingerprint on this phone.', kind: SmKind.warn);
+          }
+        } else if (yes == false) {
+          unawaited(AppFlags.setBioPromptDeclined(true).catchError((_) {}));
         }
       }
     }
@@ -158,9 +173,21 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
 
   // ───────────────────────────── fingerprint login ─────────────────────────────
   Future<void> _biometricLogin() async {
+    if (_bioSupport == BioSupport.unsupported) {
+      smAlert(context, 'Fingerprint is not available',
+          'This phone does not support fingerprint sign-in, or the app cannot reach it. Please sign in with your password.',
+          icon: Icons.fingerprint_rounded, color: SM.amber);
+      return;
+    }
+    if (_bioSupport == BioSupport.notEnrolledOnPhone) {
+      smAlert(context, 'No fingerprint on this phone',
+          'Add a fingerprint (or face) in your phone Settings → Security, then come back and sign in with your password once to turn it on.',
+          icon: Icons.fingerprint_rounded, color: SM.amber);
+      return;
+    }
     if (!_bioEnrolled) {
-      smAlert(context, 'Set up fingerprint login',
-          'Sign in with your password once. Right after that the app will offer to turn on fingerprint login for this phone.',
+      smAlert(context, 'Turn on fingerprint sign-in',
+          'Sign in with your password once and tap “Enable” when the app asks. You can switch it on or off any time in the menu.',
           icon: Icons.fingerprint_rounded, color: SM.blueLight);
       return;
     }
@@ -169,31 +196,33 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       _bioStatus = 'Verifying fingerprint…';
       _error = null;
     });
-    final ok = await BiometricService.authenticate();
-    if (!ok) {
-      if (!mounted) return;
-      setState(() {
-        _bioLoading = false;
-        _bioStatus = 'Not recognised. Enter your password instead.';
-      });
-      return;
-    }
-    final creds = await BiometricService.retrieveCredentials();
-    if (creds == null) {
-      if (!mounted) return;
-      setState(() {
-        _bioLoading = false;
-        _bioEnrolled = false;
-        _bioStatus = null;
-      });
-      return;
-    }
     var navigated = false;
     try {
+      final ok = await BiometricService.authenticate().timeout(const Duration(seconds: 60));
+      if (!ok) {
+        if (mounted) setState(() => _bioStatus = 'Not recognised. Enter your password instead.');
+        return;
+      }
+      final creds = await BiometricService.retrieveCredentials();
+      if (creds == null) {
+        if (mounted) {
+          setState(() {
+            _bioEnrolled = false;
+            _bioStatus = null;
+          });
+        }
+        return;
+      }
       final result = await ApiClient.login(login: creds.login, password: creds.password, deviceId: 'flutter_device', isBiometric: true);
       if (!mounted) return;
       if (result['success'] == true) {
         navigated = await _afterLogin(result, creds.login, creds.password, viaBio: true);
+      } else if (result['network_error'] == true) {
+        // a bad connection must not switch fingerprint sign-in off
+        setState(() {
+          _networkDown = true;
+          _bioStatus = 'No connection. Use offline mode or try again.';
+        });
       } else {
         await BiometricService.disable();
         setState(() {
@@ -202,13 +231,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           _error = 'Fingerprint login expired. Please sign in with your password.';
         });
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _networkDown = true;
-          _bioStatus = 'No connection. Use offline mode or try again.';
-        });
-      }
+    } on TimeoutException {
+      if (mounted) setState(() => _bioStatus = 'Fingerprint is not responding. Enter your password instead.');
+    } catch (_) {
+      if (mounted) setState(() => _bioStatus = 'Fingerprint unavailable. Enter your password instead.');
     } finally {
       if (mounted && !navigated) setState(() => _bioLoading = false);
     }
@@ -307,7 +333,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
             _passField(),
             const SizedBox(height: 20),
             SmButton(label: _returning ? 'Continue' : 'Login', icon: Icons.arrow_forward_rounded, gradient: SM.hot, glow: SM.orange, height: 56, loading: _loading, onTap: _passwordLogin),
-            if (_bioAvailable) ...[const SizedBox(height: 18), _fingerprint()],
+            if (!kIsWeb) ...[const SizedBox(height: 18), _fingerprint()],
             if (_returning) ...[
               const SizedBox(height: 14),
               Center(child: TextButton(onPressed: _notYou, child: const Text('Not you? Use another account', style: TextStyle(color: SM.muted, fontWeight: FontWeight.w600)))),
@@ -429,7 +455,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           ),
         ),
         const SizedBox(height: 8),
-        Text(_bioStatus ?? (_bioEnrolled ? 'Use fingerprint' : 'Fingerprint — set up after your first login'), textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFE8EEFB), fontSize: 12.5, fontWeight: FontWeight.w600)),
+        Text(_bioStatus ?? (_bioEnrolled ? 'Use fingerprint' : (_bioSupport == BioSupport.notEnrolledOnPhone ? 'Add a fingerprint in your phone settings' : 'Fingerprint — turn it on after you sign in')), textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFE8EEFB), fontSize: 12.5, fontWeight: FontWeight.w600)),
       ]);
 }
 

@@ -1,13 +1,12 @@
 // lib/screens/flutter_pins_screen.dart — Generate PIN (mirrors generate_pin.php)
-// monthly free slots + paid PINs, generate 1–100 PINs (1–5 checks each), list / search / filter,
-// delete, clear expired, copy, share PDF cards. Buying more PINs stays on the website.
+// generate 1–100 PINs (1–5 checks each) with no payment and no limit, list / search / filter,
+// delete, clear expired, copy, share PDF cards. Every PIN is shown and printed as PAID.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'sm_api.dart';
 import 'sm_ui.dart';
 
@@ -23,8 +22,8 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
   final _api = SmApi('flutter_pins');
   bool _loading = true, _listLoading = false;
   String? _error;
-  Map<String, dynamic> _quota = {}, _counts = {};
-  List<Map<String, dynamic>> _plans = [], _pins = [];
+  Map<String, dynamic> _counts = {};
+  List<Map<String, dynamic>> _pins = [];
   String _filter = 'all', _search = '';
   int _page = 1, _pages = 1, _total = 0;
   final _searchCtrl = TextEditingController();
@@ -57,9 +56,7 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
     }
     final d = smMap(r['data']);
     setState(() {
-      _quota = smMap(d['quota']);
       _counts = smMap(d['counts']);
-      _plans = smMaps(d['plans']);
     });
     await _loadList(page: 1);
     if (mounted) setState(() => _loading = false);
@@ -90,7 +87,6 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
     if (r['success'] == true && mounted) {
       final d = smMap(r['data']);
       setState(() {
-        _quota = smMap(d['quota']);
         _counts = smMap(d['counts']);
       });
     }
@@ -99,7 +95,7 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
 
   // ───────────────────────────── actions ─────────────────────────────
   Future<void> _generate() async {
-    final res = await smSheet<List<Map<String, dynamic>>>(context, (_) => _GenerateSheet(api: _api, token: widget.token, quota: _quota));
+    final res = await smSheet<List<Map<String, dynamic>>>(context, (_) => _GenerateSheet(api: _api, token: widget.token));
     if (res == null || !mounted) return;
     await _refreshAll();
     if (!mounted) return;
@@ -107,7 +103,7 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
   }
 
   Future<void> _delete(Map<String, dynamic> p) async {
-    final ok = await smConfirm(context, 'Delete this PIN?', 'Serial ${smStr(p['serial_pin'])} will be removed and its slot freed up.', yes: 'Delete', destructive: true, icon: Icons.delete_outline_rounded);
+    final ok = await smConfirm(context, 'Delete this PIN?', 'Serial ${smStr(p['serial_pin'])} will be removed.', yes: 'Delete', destructive: true, icon: Icons.delete_outline_rounded);
     if (ok != true) return;
     final r = await _api.call(widget.token, 'delete_pin', form: {'id': '${p['id']}'});
     if (!mounted) return;
@@ -136,14 +132,6 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
     await _cardsPdf(context, pins);
   }
 
-  Future<void> _buyMore() async {
-    try {
-      await launchUrl(Uri.parse('https://schoolsmirror.com/generate_pin.php'), mode: LaunchMode.externalApplication);
-    } catch (_) {
-      if (mounted) smToast(context, 'Could not open the website.', kind: SmKind.error);
-    }
-  }
-
   // ───────────────────────────── BUILD ─────────────────────────────
   @override
   Widget build(BuildContext context) {
@@ -162,7 +150,7 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: SM.glassLine)),
                   onSelected: (v) {
                     if (v == 'pdf') _exportUnused();
-                    if (v == 'expired') _bulk('clear_expired', 'Clear expired PINs?', 'All expired PINs will be removed and their slots freed up.');
+                    if (v == 'expired') _bulk('clear_expired', 'Clear expired PINs?', 'All expired PINs will be removed.');
                     if (v == 'all') _bulk('delete_all', 'Delete ALL PINs?', 'Every PIN will be removed. This cannot be undone.');
                   },
                   itemBuilder: (_) => const [
@@ -184,8 +172,6 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
                           backgroundColor: SM.sheet,
                           onRefresh: _refreshAll,
                           child: ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 24), children: [
-                            _quotaCard(),
-                            const SizedBox(height: 12),
                             Row(children: [
                               _count('Total', smInt(_counts['total']) ?? 0, SM.blueLight),
                               const SizedBox(width: 8),
@@ -257,32 +243,6 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
         ),
       );
 
-  Widget _quotaCard() {
-    final per = smInt(_quota['free_per_month']) ?? 0, left = smInt(_quota['free_left']) ?? 0, paid = smInt(_quota['paid_left']) ?? 0, avail = smInt(_quota['available']) ?? 0;
-    return SmGlass(
-      radius: 28,
-      padding: const EdgeInsets.all(18),
-      gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [SM.a(SM.blueLight, .26), SM.a(SM.violet, .12)]),
-      border: SM.a(SM.blueLight, .4),
-      child: Row(children: [
-        SmRing(value: per == 0 ? 0 : left / per, size: 84, stroke: 8, color: left > 0 ? SM.green : SM.rose, child: Column(mainAxisSize: MainAxisSize.min, children: [Text('$left', style: const TextStyle(color: SM.text, fontSize: 24, fontWeight: FontWeight.w900, height: 1)), Text('of $per', style: const TextStyle(color: SM.muted, fontSize: 11))])),
-        const SizedBox(width: 16),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Free slots this month', style: TextStyle(color: SM.text, fontWeight: FontWeight.w800, fontSize: 15)),
-            const SizedBox(height: 4),
-            Text('Paid PINs left: $paid', style: const TextStyle(color: SM.muted, fontSize: 13)),
-            Text('You can generate $avail now', style: TextStyle(color: avail > 0 ? SM.green : SM.rose, fontWeight: FontWeight.w800, fontSize: 13)),
-            const SizedBox(height: 8),
-            SmPress(onTap: _buyMore, child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.shopping_cart_rounded, size: 16, color: SM.orange), SizedBox(width: 6), Text('Buy more PINs on the website', style: TextStyle(color: SM.orange, fontWeight: FontWeight.w800, fontSize: 12.5))])),
-          ]),
-        ),
-      ]),
-    );
-  }
-
-  Color _sc(String s) => s == 'unused' ? SM.green : (s == 'used' ? SM.orange : SM.rose);
-
   Widget _pinTile(Map<String, dynamic> p) {
     final st = smStr(p['status']);
     final c = _sc(st);
@@ -293,7 +253,7 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
         padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Wrap(spacing: 6, children: [SmPill(st[0].toUpperCase() + st.substring(1), color: c), SmPill(p['is_paid'] == true ? 'PAID' : 'FREE', color: p['is_paid'] == true ? SM.violet : SM.cyan)]),
+            Wrap(spacing: 6, children: [SmPill(st[0].toUpperCase() + st.substring(1), color: c), SmPill('PAID', color: SM.violet)]),
             const Spacer(),
             IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline_rounded, color: SM.rose, size: 21), onPressed: () => _delete(p)),
           ]),
@@ -332,8 +292,7 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
 class _GenerateSheet extends StatefulWidget {
   final SmApi api;
   final String token;
-  final Map<String, dynamic> quota;
-  const _GenerateSheet({required this.api, required this.token, required this.quota});
+  const _GenerateSheet({required this.api, required this.token});
 
   @override
   State<_GenerateSheet> createState() => _GenerateSheetState();
@@ -343,8 +302,6 @@ class _GenerateSheetState extends State<_GenerateSheet> {
   int _num = 10, _checks = 5;
   bool _busy = false;
   String? _err;
-
-  int get _avail => smInt(widget.quota['available']) ?? 0;
 
   Future<void> _go() async {
     if (_num < 1 || _num > 100) return setState(() => _err = 'Choose between 1 and 100 PINs.');
@@ -368,7 +325,7 @@ class _GenerateSheetState extends State<_GenerateSheet> {
   Widget build(BuildContext context) {
     return SmSheetFrameFit(
       title: 'Generate PINs',
-      subtitle: 'You can generate $_avail now',
+      subtitle: 'Choose how many PINs to make',
       icon: Icons.add_card_rounded,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
@@ -429,7 +386,7 @@ class _GeneratedSheet extends StatelessWidget {
                       Text('${i + 1}', style: const TextStyle(color: SM.faint, fontWeight: FontWeight.w800)),
                       const SizedBox(width: 12),
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(smStr(p['serial_pin']), style: const TextStyle(color: SM.text, fontWeight: FontWeight.w800, letterSpacing: 1.3)), Text('PIN ${smStr(p['pin'])}', style: const TextStyle(color: SM.orange, fontWeight: FontWeight.w800, letterSpacing: 1.3))])),
-                      SmPill(p['is_paid'] == true ? 'PAID' : 'FREE', color: p['is_paid'] == true ? SM.violet : SM.cyan),
+                      SmPill('PAID', color: SM.violet),
                     ]),
                   ),
                 );
@@ -473,6 +430,8 @@ Future<void> _cardsPdf(BuildContext context, List<Map<String, dynamic>> pins) as
                 pw.Text('PIN: ${smStr(p['pin'])}', style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
                 pw.SizedBox(height: 6),
                 pw.Text('Checks: ${p['remaining_checks']}   Expires: ${smStr(p['expiry_date'])}', style: const pw.TextStyle(fontSize: 9)),
+                pw.SizedBox(height: 5),
+                pw.Text('PAID', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10, color: PdfColors.green800)),
               ]),
             ),
         ]),

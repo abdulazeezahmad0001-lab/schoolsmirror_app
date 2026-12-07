@@ -107,7 +107,15 @@ class SmLogoImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SmKeepColors(child: const SmLogoImage());
+    // The old version returned SmLogoImage() from its own build(), i.e. infinite recursion,
+    // so no logo was ever drawn. Draw the real asset (same file the splash screen uses).
+    return SmKeepColors(
+      child: Image.asset(
+        'assets/images/splash_logo.png',
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const Icon(Icons.school_rounded, color: SM.blueLight, size: 48),
+      ),
+    );
   }
 }
 

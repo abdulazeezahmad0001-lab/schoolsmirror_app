@@ -10,7 +10,11 @@ import 'sm_ui.dart';
 import 'student_api.dart';
 import 'student_assignments_screen.dart';
 import 'student_profile_screen.dart';
-import 'student_results_screen.dart';
+import 'student_results_hub_screen.dart'; // replaces student_results_screen.dart (old results stay open without a PIN)
+import 'student_timetable_screen.dart';
+import 'student_attendance_screen.dart';
+import 'student_payment_screen.dart';
+import 'student_vote_screen.dart';
 
 class StudentHome extends StatefulWidget {
   const StudentHome({super.key});
@@ -238,7 +242,23 @@ class _DashboardTabState extends State<_DashboardTab> {
   }
 
   void _openResults() {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => StudentResultsScreen(token: widget.token)));
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => StudentResultsHubScreen(token: widget.token)));
+  }
+
+  void _openTimetable() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => StudentTimetableScreen(token: widget.token)));
+  }
+
+  void _openAttendance() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => StudentAttendanceScreen(token: widget.token)));
+  }
+
+  void _openPayment() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => StudentPaymentScreen(token: widget.token)));
+  }
+
+  void _openVote() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => StudentVoteScreen(token: widget.token)));
   }
 
   String get _greeting {
@@ -343,11 +363,27 @@ class _DashboardTabState extends State<_DashboardTab> {
               SizedBox(width: 14),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('Check my result', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
-                Text('Use your ID number, Serial PIN and PIN', style: TextStyle(color: Color(0xFFFFF1E0), fontSize: 12.5)),
+                Text('Opened results stay open · new ones need a PIN', style: TextStyle(color: Color(0xFFFFF1E0), fontSize: 12.5)),
               ])),
               Icon(Icons.arrow_forward_rounded, color: Colors.white),
             ]),
           ),
+        ),
+        const SizedBox(height: 16),
+        // quick links (more are added here: attendance, vote, payment …)
+        GridView.count(
+          crossAxisCount: 4,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: .86,
+          children: [
+            _quick('Timetable', Icons.calendar_month_rounded, SM.violet2, SM.violet, _openTimetable),
+            _quick('Attendance', Icons.how_to_reg_rounded, SM.cyan2, SM.cyan, _openAttendance),
+            _quick('Payment', Icons.payments_rounded, SM.rose2, SM.rose, _openPayment),
+            _quick('Vote', Icons.how_to_vote_rounded, SM.violet2, SM.violet, _openVote),
+          ],
         ),
         const SizedBox(height: 16),
         // stats
@@ -408,6 +444,17 @@ class _DashboardTabState extends State<_DashboardTab> {
       ]),
     );
   }
+
+  Widget _quick(String label, IconData icon, Gradient g, Color glow, VoidCallback onTap) => SmGlass(
+        radius: 22,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+        onTap: onTap,
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Container(width: 42, height: 42, decoration: BoxDecoration(gradient: g, borderRadius: BorderRadius.circular(14), boxShadow: [BoxShadow(color: SM.a(glow, .45), blurRadius: 12, offset: const Offset(0, 5))]), child: Icon(icon, color: Colors.white, size: 22)),
+          const SizedBox(height: 8),
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: SM.text, fontSize: 11.5, fontWeight: FontWeight.w700)),
+        ]),
+      );
 
   TextStyle get _big => const TextStyle(color: SM.text, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -.8);
 

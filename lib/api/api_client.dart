@@ -14,9 +14,6 @@ class ApiClient {
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload(); // Force browser to check disk
     _token = prefs.getString('auth_token');
-    
-    // Print to console so you can see it in Chrome DevTools
-    print("API CLIENT LOADED TOKEN: $_token");
   }
 
   static String? get token => _token;
@@ -61,6 +58,7 @@ class ApiClient {
     } catch (e) {
       return {
         'success': false,
+        'network_error': true, // lets the login screen tell a bad connection from a wrong password
         'message': 'Network error: $e',
       };
     }
@@ -69,8 +67,9 @@ class ApiClient {
   static Future<void> logout() async {
     _token = null;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('auth_token');
-    await prefs.clear(); 
-    print("API CLIENT LOGGED OUT - TOKEN CLEARED");
+    // only the session is removed: "has seen onboarding", the remembered user and the fingerprint setting must survive a logout
+    for (final k in ['auth_token', 'user_id', 'portaladmin_id', 'role', 'fullname']) {
+      await prefs.remove(k);
+    }
   }
 }

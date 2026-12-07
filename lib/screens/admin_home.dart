@@ -31,6 +31,14 @@ import 'flutter_results_overview_screen.dart'; // Result Overview / finalization
 import 'package:url_launcher/url_launcher.dart';
 import 'flutter_pins_screen.dart'; // Generate PIN
 import 'flutter_vote_screen.dart'; // Vote portal
+import 'flutter_select_template_screen.dart'; // Select Template (free, assign to classes)
+import 'flutter_timetable_screen.dart'; // Timetable (add / edit / share / copy)
+import 'flutter_attendance_screen.dart'; // Student Attendance (daily register / PDF)
+import 'flutter_term_attendance_screen.dart'; // Fill Attendance (term sheet printed on results)
+import 'flutter_payment_screen.dart'; // Student Fees (fees, record, verify, bank)
+import '../services/biometric_service.dart'; // fingerprint on / off switch
+import '../services/app_flags.dart';
+import 'flutter_download_results_screen.dart'; // Download Result (class results + access plan)
 import 'staff_profile_screen.dart'; // Profile + Settings (dark mode, notifications, fingerprint, password)
 
 // ═════════════════════════════════════════════════════════════════════
@@ -134,17 +142,11 @@ const List<NavGroup> _navGroups = [
       leaves: [
         NavLeaf('Homework', Icons.assignment, '/admin/homework'),
         NavLeaf('Student Attendance', Icons.how_to_reg, '/admin/student-attendance'),
+        NavLeaf('Fill Attendance', Icons.edit_calendar, '/admin/fill-attendance'),
       ]),
-  NavGroup('Syllabus', Icons.menu_book, _kViolet, leaves: [
-    NavLeaf('Add Syllabus', Icons.library_add, '/admin/syllabus'),
+  NavGroup('Timetable', Icons.schedule, _kViolet, leaves: [
     NavLeaf('Timetable', Icons.schedule, '/admin/timetable'),
-    NavLeaf('Library', Icons.local_library, '/admin/library'),
   ]),
-  NavGroup('Teacher Salary', Icons.request_quote, _kGreen,
-      roles: {_rTeacher},
-      leaves: [
-        NavLeaf('Confirm Salary', Icons.check_circle, '/admin/teacher-salary'),
-      ]),
   NavGroup('Attendance', Icons.access_time, _kAmber,
       roles: {_rTeacher},
       leaves: [
@@ -156,10 +158,9 @@ const List<NavGroup> _navGroups = [
         NavLeaf('Staff Attendance', Icons.groups, '/admin/staff-attendance'),
       ]),
   NavGroup('Payment Management', Icons.payments, _kGreen,
-      roles: _adminRoles,
+      roles: {_rAdmin},
       leaves: [
         NavLeaf('Student Fees', Icons.receipt_long, '/admin/student-fees'),
-        NavLeaf('Teacher Salary', Icons.account_balance_wallet, '/admin/teacher-payments'),
       ]),
   NavGroup('Result Management', Icons.bar_chart, _kPrimary, leaves: [
     NavLeaf('Select Template', Icons.palette, '/admin/select-template',
@@ -175,7 +176,7 @@ const List<NavGroup> _navGroups = [
         roles: _adminRoles, isNew: true),
     NavLeaf('Download Result', Icons.download, '/admin/download-results',
         roles: _adminRoles),
-    NavLeaf('Student Attendance', Icons.how_to_reg, '/admin/fill-attendance',
+    NavLeaf('Fill Attendance', Icons.edit_calendar, '/admin/fill-attendance',
         roles: _adminRoles),
     NavLeaf('Generate PIN', Icons.key, '/admin/generate-pin', roles: {_rAdmin}),
   ]),
@@ -765,6 +766,62 @@ class _AdminHomeState extends State<AdminHome> {
       return;
     }
 
+    // ===== STUDENT ATTENDANCE: the daily register (teachers: their classes; admins: all classes) =====
+    if (leaf.route == '/admin/student-attendance') {
+      if (modToken == null || modToken.isEmpty) {
+        smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterAttendanceScreen(token: modToken)));
+      return;
+    }
+    // ===== FILL ATTENDANCE: the term sheet printed on every result =====
+    if (leaf.route == '/admin/fill-attendance') {
+      if (modToken == null || modToken.isEmpty) {
+        smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterTermAttendanceScreen(token: modToken)));
+      return;
+    }
+    // ===== STUDENT FEES (portal admin) =====
+    if (leaf.route == '/admin/student-fees') {
+      if (modToken == null || modToken.isEmpty) {
+        smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterPaymentScreen(token: modToken)));
+      return;
+    }
+
+    // ===== TIMETABLE =====
+    if (leaf.route == '/admin/timetable') {
+      if (modToken == null || modToken.isEmpty) {
+        smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterTimetableScreen(token: modToken)));
+      return;
+    }
+
+    // ===== SELECT TEMPLATE / DOWNLOAD RESULT =====
+    if (leaf.route == '/admin/select-template') {
+      if (modToken == null || modToken.isEmpty) {
+        smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterSelectTemplateScreen(token: modToken)));
+      return;
+    }
+    if (leaf.route == '/admin/download-results') {
+      if (modToken == null || modToken.isEmpty) {
+        smToast(context, 'Session expired. Please log out and log back in.', kind: SmKind.error);
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterDownloadResultsScreen(token: modToken)));
+      return;
+    }
+
     // ===== VOTE PORTAL =====
     if (leaf.route == '/admin/vote') {
       if (modToken == null || modToken.isEmpty) {
@@ -920,35 +977,337 @@ class _AdminHomeState extends State<AdminHome> {
             height: 44,
             alignment: Alignment.center,
             decoration: BoxDecoration(gradient: SM.hot, borderRadius: BorderRadius.circular(16), boxShadow: [BoxShadow(color: SM.a(SM.orange, .35), blurRadius: 14)]),
-            child: Text(school.isEmpty ? 'S' : school.substring(0, 1).toUpperCase(), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 18)),
+            child: ClipRRect(borderRadius: BorderRadius.circular(16), child: _avatar(school)),
           ),
         ),
       ]),
     );
   }
 
+  /// profile photo from the dashboard payload (several possible keys), letter fallback
+  String get _photoUrl {
+    for (final k in const ['image_url', 'photo_url', 'profile_image', 'profile_picture', 'image', 'photo', 'avatar']) {
+      final v = smImgUrl('${_user[k] ?? ''}');
+      if (v.isNotEmpty) return v;
+    }
+    return '';
+  }
+
+  Widget _avatar(String school) {
+    final letter = Center(
+      child: Text(school.isEmpty ? 'S' : school.substring(0, 1).toUpperCase(),
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 18)),
+    );
+    final url = _photoUrl;
+    if (url.isEmpty) return letter;
+    return SmKeepColors(
+      child: Image.network(url, width: 44, height: 44, fit: BoxFit.cover, errorBuilder: (_, __, ___) => letter),
+    );
+  }
+
   Widget _buildMaintenanceBanner() {
     final m = _maint!;
-    final level = m['level'] ?? 'info';
     final days = (m['days_remaining'] ?? 0) as int;
-    final amount = (m['amount'] ?? 0).toDouble();
-    final renewal = (m['renewal_days'] ?? 0) as int;
-    final c = level == 'danger' ? SM.rose : (level == 'warning' ? SM.amber : SM.cyan);
+    final level = m['level'] ?? 'info';
+    final c = level == 'danger'
+        ? SM.rose
+        : (level == 'warning' ? SM.amber : SM.cyan);
+
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 2, 16, 8),
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(color: SM.a(c, .14), borderRadius: BorderRadius.circular(20), border: Border.all(color: SM.a(c, .5))),
-      child: Row(children: [
-        Icon(days > 0 ? Icons.schedule_rounded : Icons.warning_amber_rounded, color: c, size: 26),
-        const SizedBox(width: 12),
+      decoration: BoxDecoration(
+        color: SM.a(c, .14),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: SM.a(c, .5)),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Icon(
+                days > 0 ? Icons.schedule_rounded : Icons.warning_amber_rounded,
+                color: c,
+                size: 26,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      days > 0
+                          ? 'Portal maintenance due in $days days'
+                          : 'Portal overdue — payment required',
+                      style: const TextStyle(
+                        color: SM.text,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      'Pay ₦15,500 (Term) or ₦45,300 (Session)',
+                      style: TextStyle(color: SM.muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _openManualPaymentSheet,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: c,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                elevation: 0,
+              ),
+              icon: const Icon(Icons.payment_rounded, size: 20),
+              label: const Text(
+                'Pay Now (Manual Transfer)',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ────────────────────────────────────────────────
+  // MANUAL PAYMENT BOTTOM SHEET
+  // ────────────────────────────────────────────────
+  void _openManualPaymentSheet() {
+    final m = _maint ?? {};
+    final termAmount = (m['term_amount'] ?? 15500).toDouble();
+    final sessionAmount = (m['session_amount'] ?? 45300).toDouble();
+    final bankName = m['bank_name'] ?? 'OPay';
+    final accountName = m['account_name'] ?? 'Abdulazeez Ahmad';
+    final accountNumber = m['account_number'] ?? '8102756906';
+    final whatsapp = m['whatsapp'] ?? '2348102756906';
+    final whatsappDisplay = m['whatsapp_display'] ?? '+234 810 275 6906';
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return Container(
+          decoration: BoxDecoration(
+            color: SM.sheet,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            border: Border.all(color: SM.glassLine),
+          ),
+          padding: const EdgeInsets.fromLTRB(22, 16, 22, 30),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Handle bar
+              Container(
+                width: 44,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: SM.faint,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              const SizedBox(height: 18),
+
+              const Text(
+                'Manual Payment',
+                style: TextStyle(
+                  color: SM.text,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Transfer to the account below, then send proof on WhatsApp',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: SM.muted, fontSize: 13.5),
+              ),
+              const SizedBox(height: 22),
+
+              // Price options
+              Row(
+                children: [
+                  Expanded(
+                    child: _priceCard(
+                      title: 'Per Term',
+                      amount: termAmount,
+                      color: SM.blueLight,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _priceCard(
+                      title: 'Full Session',
+                      amount: sessionAmount,
+                      color: SM.violet,
+                      recommended: true,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 22),
+
+              // Bank details
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: SM.a(Colors.white, 0.05),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: SM.glassLine),
+                ),
+                child: Column(
+                  children: [
+                    _bankRow('Bank', bankName),
+                    const Divider(height: 18, color: SM.glassLine),
+                    _bankRow('Account Name', accountName),
+                    const Divider(height: 18, color: SM.glassLine),
+                    _bankRow('Account Number', accountNumber, copyable: true),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+
+              // WhatsApp button
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () async {
+                    final url = Uri.parse(
+                        'https://wa.me/$whatsapp?text=Hello%2C%20I%20have%20paid%20for%20SchoolsMirror%20maintenance.%20Here%20is%20my%20proof.');
+                    if (await canLaunchUrl(url)) {
+                      await launchUrl(url, mode: LaunchMode.externalApplication);
+                    }
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF25D366),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  icon: const Icon(Icons.chat_rounded),
+                  label: Text(
+                    'Send Proof on WhatsApp ($whatsappDisplay)',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text(
+                  'Close',
+                  style: TextStyle(color: SM.muted),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _priceCard({
+    required String title,
+    required double amount,
+    required Color color,
+    bool recommended = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 10),
+      decoration: BoxDecoration(
+        color: SM.a(color, 0.12),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: SM.a(color, 0.5), width: recommended ? 2 : 1),
+      ),
+      child: Column(
+        children: [
+          if (recommended)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              margin: const EdgeInsets.only(bottom: 6),
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: const Text(
+                'RECOMMENDED',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          Text(
+            title,
+            style: const TextStyle(
+              color: SM.muted,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '₦${amount.toStringAsFixed(0).replaceAllMapped(
+                  RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+                  (m) => '${m[1]},',
+                )}',
+            style: TextStyle(
+              color: color,
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bankRow(String label, String value, {bool copyable = false}) {
+    return Row(
+      children: [
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(days > 0 ? 'Portal maintenance due in $days days' : 'Portal overdue — payment required', style: const TextStyle(color: SM.text, fontWeight: FontWeight.w800, fontSize: 13.5)),
-            const SizedBox(height: 2),
-            Text('Pay ₦${amount.toStringAsFixed(2)} to renew for $renewal days.', style: const TextStyle(color: SM.muted, fontSize: 12)),
-          ]),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: const TextStyle(color: SM.muted, fontSize: 12)),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                style: const TextStyle(
+                  color: SM.text,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
         ),
-      ]),
+        if (copyable)
+          IconButton(
+            onPressed: () {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Account number: 8102756906')),
+              );
+            },
+            icon: const Icon(Icons.copy_rounded, size: 20, color: SM.blueLight),
+          ),
+      ],
     );
   }
 
@@ -1427,6 +1786,10 @@ class _AdminHomeState extends State<AdminHome> {
                 ),
               ),
             ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(14, 0, 14, 10),
+              child: _FingerprintSwitch(),
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
               child: SmButton(label: 'Logout', icon: Icons.logout_rounded, gradient: SM.rose2, glow: SM.rose, height: 50, onTap: () {
@@ -1692,23 +2055,27 @@ class _AdminHomeState extends State<AdminHome> {
     try {
       await ApiClient.loadToken();
       final token = ApiClient.token;
-      
+      if (token == null || token.isEmpty) throw Exception('Session expired. Please log in again.');
+
       final url = Uri.parse('https://schoolsmirror.com/fetch_data.php?token=$token&action=messages');
-      final res = await http.get(url);
+      final res = await http.get(url).timeout(const Duration(seconds: 15));
       final json = jsonDecode(res.body);
-      
-      if (json['success'] == true) {
-        final messages = List<Map<String, dynamic>>.from(json['data']['messages'] ?? []);
-        
-        if (mounted) {
-          smSheet(context, (_) => _MessagesSheet(messages: messages, onRefresh: _load));
-        }
+      if (!mounted) return;
+
+      if (json is! Map || json['success'] != true) {
+        smToast(context, '${json is Map ? (json['message'] ?? 'Could not load messages') : 'Could not load messages'}', kind: SmKind.error);
+        return;
       }
+      final data = json['data'];
+      final raw = data is Map ? data['messages'] : (data is List ? data : null);
+      final messages = raw is List
+          ? raw.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
+          : <Map<String, dynamic>>[];
+      smSheet(context, (_) => _MessagesSheet(messages: messages, onRefresh: _load));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error loading messages: $e')));
+      if (mounted) smToast(context, 'Could not load messages: $e', kind: SmKind.error);
     }
   }
-
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1950,4 +2317,160 @@ class _DonutPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DonutPainter old) => old.t != t || old.values != values;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Fingerprint sign-in: switch ON / OFF (drawer). ON asks for the password once, checks it with the server and
+// a fingerprint scan, then keeps the login details encrypted on this phone. OFF wipes them.
+// ═══════════════════════════════════════════════════════════════════════════
+class _FingerprintSwitch extends StatefulWidget {
+  const _FingerprintSwitch();
+
+  @override
+  State<_FingerprintSwitch> createState() => _FingerprintSwitchState();
+}
+
+class _FingerprintSwitchState extends State<_FingerprintSwitch> {
+  BioSupport _support = BioSupport.unsupported;
+  bool _on = false, _busy = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final sup = await BiometricService.support();
+    final on = sup == BioSupport.ready && await BiometricService.isEnrolled();
+    if (!mounted) return;
+    setState(() {
+      _support = sup;
+      _on = on;
+      _busy = false;
+    });
+  }
+
+  String get _sub {
+    if (_busy) return 'Checking…';
+    if (_support == BioSupport.unsupported) return 'Not available on this phone';
+    if (_support == BioSupport.notEnrolledOnPhone) return 'Add a fingerprint in phone settings';
+    return _on ? 'On · sign in with your fingerprint' : 'Off · sign in with your password';
+  }
+
+  Future<void> _toggle() async {
+    if (_busy) return;
+    if (_support == BioSupport.unsupported) {
+      smAlert(context, 'Fingerprint is not available', 'This phone does not support fingerprint sign-in, or the app cannot reach it.', icon: Icons.fingerprint_rounded, color: SM.amber);
+      return;
+    }
+    if (_support == BioSupport.notEnrolledOnPhone) {
+      smAlert(context, 'No fingerprint on this phone', 'Add a fingerprint (or face) in your phone Settings → Security first, then switch this on.', icon: Icons.fingerprint_rounded, color: SM.amber);
+      return;
+    }
+    if (_on) {
+      final ok = await smConfirm(context, 'Switch fingerprint sign-in off?', 'Your saved login details will be removed from this phone. You will sign in with your password.', yes: 'Switch off', destructive: true, icon: Icons.fingerprint_rounded);
+      if (ok != true) return;
+      setState(() => _busy = true);
+      await BiometricService.disable();
+      try {
+        await AppFlags.setBioPromptDeclined(true);
+      } catch (_) {}
+      if (!mounted) return;
+      setState(() {
+        _on = false;
+        _busy = false;
+      });
+      smToast(context, 'Fingerprint sign-in is off.', kind: SmKind.success);
+      return;
+    }
+    await _turnOn();
+  }
+
+  Future<void> _turnOn() async {
+    var login = '';
+    try {
+      login = (await AppFlags.lastLogin().timeout(const Duration(seconds: 5))).id;
+    } catch (_) {}
+    if (login.isEmpty) {
+      smAlert(context, 'Sign in again', 'Please log out and sign in with your password once, then switch fingerprint on.', icon: Icons.fingerprint_rounded, color: SM.amber);
+      return;
+    }
+    final c = TextEditingController();
+    final pass = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: SM.sheet,
+        title: const Text('Turn on fingerprint', style: TextStyle(color: SM.text, fontWeight: FontWeight.w800)),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Enter the password for $login. It is checked, then kept encrypted on this phone only.', style: const TextStyle(color: SM.muted, fontSize: 13, height: 1.4)),
+          const SizedBox(height: 12),
+          TextField(
+            controller: c,
+            obscureText: true,
+            autofocus: true,
+            style: const TextStyle(color: SM.text),
+            decoration: InputDecoration(labelText: 'Password', labelStyle: const TextStyle(color: SM.muted), enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: SM.glassLine)), focusedBorder: const OutlineInputBorder(borderSide: BorderSide(color: SM.cyan))),
+            onSubmitted: (v) => Navigator.pop(ctx, v),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Continue')),
+        ],
+      ),
+    );
+    c.dispose();
+    if (pass == null || pass.isEmpty || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      // 1) the owner's fingerprint, 2) the password, checked with the server
+      final scanned = await BiometricService.authenticate(reason: 'Turn on fingerprint sign-in');
+      if (!scanned) {
+        if (mounted) smToast(context, 'Fingerprint not recognised.', kind: SmKind.error);
+        return;
+      }
+      final r = await ApiClient.login(login: login, password: pass, deviceId: 'flutter_device');
+      if (r['success'] != true) {
+        if (mounted) smToast(context, '${r['message'] ?? 'The password is not correct.'}', kind: SmKind.error);
+        return;
+      }
+      await BiometricService.enable(login, pass);
+      try {
+        await AppFlags.setBioPromptDeclined(false);
+      } catch (_) {}
+      if (!mounted) return;
+      setState(() => _on = true);
+      smToast(context, 'Fingerprint sign-in is on.', kind: SmKind.success);
+    } catch (_) {
+      if (mounted) smToast(context, 'Could not turn on fingerprint on this phone.', kind: SmKind.error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SmPress(
+      onTap: _toggle,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+        decoration: BoxDecoration(color: SM.glass, borderRadius: BorderRadius.circular(18), border: Border.all(color: SM.glassLine)),
+        child: Row(children: [
+          Icon(Icons.fingerprint_rounded, color: _on ? SM.cyan : SM.muted, size: 26),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Fingerprint sign-in', style: TextStyle(color: SM.text, fontWeight: FontWeight.w800, fontSize: 14.5)),
+              Text(_sub, style: const TextStyle(color: SM.muted, fontSize: 11.5)),
+            ]),
+          ),
+          _busy
+              ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)))
+              : Switch(value: _on, onChanged: (_) => _toggle(), activeColor: SM.cyan),
+        ]),
+      ),
+    );
+  }
 }

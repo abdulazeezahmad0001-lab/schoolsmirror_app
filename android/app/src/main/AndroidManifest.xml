@@ -22,7 +22,8 @@
         android:label="SchoolsMirror"
         android:name="${applicationName}"
         android:icon="@mipmap/launcher_icon"
-        android:usesCleartextTraffic="true">  <!-- Added cleartext for network stability -->
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false">  <!-- backup off: a reinstall must not restore old encrypted data without its key; cleartext off: the API is https -->
         
         <activity
             android:name=".MainActivity"

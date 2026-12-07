@@ -37,16 +37,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   void initState() {
     super.initState();
     // Mark it as seen the moment it is shown: a new install sees it once, never again.
-    AppFlags.markOnboardingSeen();
+    AppFlags.markOnboardingSeen().timeout(const Duration(seconds: 3), onTimeout: () {}).catchError((_) {});
   }
 
-  void _completeOnboarding() async {
-    await AppFlags.markOnboardingSeen();
-
-    if (mounted) {
-      // Replace with your login route
-      Navigator.of(context).pushReplacementNamed('/');
-    }
+  void _completeOnboarding() {
+    // never block navigation on phone storage: save in the background, then go straight to login
+    AppFlags.markOnboardingSeen().timeout(const Duration(seconds: 3), onTimeout: () {}).catchError((_) {});
+    if (!mounted) return;
+    Navigator.of(context).pushReplacementNamed('/');
   }
 
   @override
