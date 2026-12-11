@@ -1,6 +1,7 @@
 // student_result_view_screen.dart
-// The student's report card, drawn with the template and colours the admin chose (Select Template + Colour
-// Settings) — the same ones the website uses. Download / share it as a PDF. A result that was opened before is
+// The student's result: Quick view (fast, works offline), the slide show with the school's background music, and the
+// Report card in the template + colours the admin chose (opened only when tapped — it takes longer to build).
+// Strong / weak subjects, how to improve and a motivation line are shown and are in the downloaded PDF. A result that was opened before is
 // kept on the phone, so it still opens offline.
 // API: https://schoolsmirror.com/flutter_student_result.php (action result) — needs student_result_api.dart
 
@@ -12,6 +13,7 @@ import 'package:printing/printing.dart';
 import 'sm_ui.dart';
 import 'student_api.dart' show StudentCache;
 import 'student_result_api.dart';
+import 'flutter_result_reveal_screen.dart';
 import 'result_template_pdf.dart';
 
 class StudentResultViewScreen extends StatefulWidget {
@@ -27,7 +29,7 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
   bool _loading = true, _offline = false, _pdfBusy = false;
   String? _error;
   Map<String, dynamic> _d = {};
-  int _tab = 0; // 0 = the report card in the admin's template (the website's own design), 1 = quick view
+  int _tab = 1; // 1 = quick view (default, fast), 0 = report card in the admin's template (built only when tapped)
   bool _tplLoading = false;
   String? _tplError;
   Uint8List? _tplBytes;
@@ -54,7 +56,6 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
         _error = null;
         _loading = false;
       });
-      if (_tplBytes == null && !_tplLoading) _loadTemplate();
       return;
     }
     if (SrApi.isNet(r)) {
@@ -89,12 +90,11 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
       setState(() {
         _tplLoading = false;
         _tplError = srStr(r['message']);
-        if (_tab == 0) _tab = 1;
       });
       return;
     }
     try {
-      final bytes = await templateHtmlToPdf(srStr(srMap(r['data'])['html']));
+      final bytes = await templateHtmlToPdf(srStr(srMap(r['data'])['html'])).timeout(const Duration(seconds: 75));
       if (!mounted) return;
       setState(() {
         _tplBytes = bytes;
@@ -104,8 +104,7 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
       if (!mounted) return;
       setState(() {
         _tplLoading = false;
-        _tplError = 'The report card could not be built on this phone. The quick view is shown instead.';
-        if (_tab == 0) _tab = 1;
+        _tplError = 'The report card could not be built on this phone. Use the Quick view or the slides — both show the same result.';
       });
     }
   }
@@ -114,8 +113,8 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
     if (_pdfBusy || _d.isEmpty) return;
     setState(() => _pdfBusy = true);
     try {
-      // the template version (exact website design) when it is ready, otherwise the plain version
-      final bytes = _tplBytes ?? await buildResultPdf(_d);
+      // the download includes the strong / weak subjects, advice and motivation
+      final bytes = await buildResultPdf(_d);
       final name = 'Result_${srStr(srMap(_d['student'])['fullname'])}_${srStr(srMap(_d['term'])['term_name'])}_${srStr(srMap(_d['term'])['session_name'])}.pdf'.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_');
       await Printing.sharePdf(bytes: bytes, filename: name);
     } catch (e) {
@@ -167,14 +166,38 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
         ),
       );
 
+  void _playSlides() {
+    final reveal = srMap(_d['reveal']);
+    if (reveal.isEmpty) {
+      smToast(context, 'The slides are not ready yet. Pull down to refresh.', kind: SmKind.error);
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlutterResultRevealScreen(card: reveal, audioUrl: srStr(_d['audio_url']).isEmpty ? null : srStr(_d['audio_url']))));
+  }
+
   Widget _content() {
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+        child: SmPress(
+          onTap: _playSlides,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 13),
+            decoration: BoxDecoration(gradient: SM.hot, borderRadius: BorderRadius.circular(18), boxShadow: [BoxShadow(color: SM.a(SM.orange, .4), blurRadius: 16, offset: const Offset(0, 6))]),
+            child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 22),
+              SizedBox(width: 8),
+              Text('Play result slides', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15)),
+            ]),
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         child: Row(children: [
-          Expanded(child: _tabBtn('Report card', Icons.description_rounded, 0)),
-          const SizedBox(width: 10),
           Expanded(child: _tabBtn('Quick view', Icons.view_agenda_rounded, 1)),
+          const SizedBox(width: 10),
+          Expanded(child: _tabBtn('Report card', Icons.description_rounded, 0)),
         ]),
       ),
       Expanded(child: _tab == 0 ? _templateView() : _quickView()),
@@ -184,7 +207,11 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
   Widget _tabBtn(String label, IconData icon, int i) {
     final on = _tab == i;
     return SmPress(
-      onTap: () => setState(() => _tab = i),
+      onTap: () {
+        setState(() => _tab = i);
+        // the report card (website template -> PDF) takes longer, so it is only built when asked for
+        if (i == 0 && _tplBytes == null && !_tplLoading) _loadTemplate();
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 11),
         decoration: BoxDecoration(gradient: on ? SM.hot : null, color: on ? null : SM.a(Colors.white, .06), borderRadius: BorderRadius.circular(16), border: Border.all(color: on ? Colors.transparent : SM.glassLine)),
@@ -205,7 +232,8 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
         child: ClipRRect(borderRadius: BorderRadius.circular(18), child: TemplatePdfView(bytes: _tplBytes!, fileName: 'Result_${srStr(srMap(_d['student'])['fullname'])}_${srStr(srMap(_d['term'])['term_name'])}_${srStr(srMap(_d['term'])['session_name'])}')),
       );
     }
-    if (_tplLoading) return const Center(child: SmLogoLoader(size: 100, label: 'Preparing your report card…'));
+    if (_tplLoading) return const Center(child: SmLogoLoader(size: 100, label: 'Building your report card… this can take up to a minute'));
+    if (_tplError == null && _tplBytes == null) return Center(child: Padding(padding: const EdgeInsets.all(24), child: SmButton(label: 'Build the report card', icon: Icons.description_rounded, onTap: _loadTemplate)));
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -363,6 +391,7 @@ class ResultSheet extends StatelessWidget {
             if (srStr(cm['teacher']).isNotEmpty) _comment(p, "Class Teacher's Comment", srStr(cm['teacher']), srStr(sig['teacher_url'])),
             if (srStr(cm['proprietor']).isNotEmpty) _comment(p, "Principal's Comment", srStr(cm['proprietor']), srStr(sig['proprietor_url'])),
           ],
+          ..._coaching(p),
           if (next != null)
             Container(
               margin: const EdgeInsets.fromLTRB(14, 12, 14, 0),
@@ -393,6 +422,66 @@ class ResultSheet extends StatelessWidget {
         ]),
       ),
     );
+  }
+
+  /// strong subjects, weak subjects with a tip each, advice and a motivation line
+  List<Widget> _coaching(ResultPalette p) {
+    final good = srMaps(data['strong_subjects']), weak = srMaps(data['weak_subjects']);
+    final career = srMap(data['career']);
+    final tips = srMaps(career['weak_advice']);
+    final motivation = srStr(data['motivation']).trim();
+    String tipFor(String name) {
+      for (final t in tips) {
+        if (srStr(t['name']) == name) return srStr(t['tip']);
+      }
+      return '';
+    }
+
+    Widget chipRow(List<Map<String, dynamic>> l, Color c) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Wrap(spacing: 8, runSpacing: 6, children: [
+            for (final x in l)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(color: c.withOpacity(.12), borderRadius: BorderRadius.circular(20), border: Border.all(color: c.withOpacity(.4))),
+                child: Text('${x['name']} · ${srFmt(x['score'])}%', style: TextStyle(fontSize: 11.8, fontWeight: FontWeight.w800, color: c)),
+              ),
+          ]),
+        );
+
+    return [
+      if (good.isNotEmpty) ...[_title(p, 'Strong subjects'), chipRow(good, p.success)],
+      if (weak.isNotEmpty) ...[
+        _title(p, 'Needs improvement'),
+        chipRow(weak, p.danger),
+        for (final w in weak)
+          if (tipFor(srStr(w['name'])).isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+              child: Text.rich(TextSpan(style: TextStyle(color: p.textDark, fontSize: 12.5, height: 1.4), children: [TextSpan(text: '${w['name']}: ', style: const TextStyle(fontWeight: FontWeight.w800)), TextSpan(text: tipFor(srStr(w['name'])))])),
+            ),
+      ],
+      if (srStr(career['advice']).isNotEmpty) ...[
+        _title(p, 'Advice for you'),
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 14),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: p.primary.withOpacity(.08), borderRadius: BorderRadius.circular(12), border: Border(left: BorderSide(color: p.primary, width: 4))),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (srStr(career['tier']).isNotEmpty) Text(srStr(career['tier']), style: TextStyle(fontWeight: FontWeight.w900, color: p.secondary, fontSize: 13)),
+            const SizedBox(height: 3),
+            Text('${srStr(career['posLine'])}${srStr(career['advice'])}', style: TextStyle(color: p.textDark, height: 1.45, fontSize: 12.8)),
+          ]),
+        ),
+      ],
+      if (motivation.isNotEmpty)
+        Container(
+          margin: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: p.accent.withOpacity(.08), borderRadius: BorderRadius.circular(12)),
+          child: Text('💡 $motivation', textAlign: TextAlign.center, style: TextStyle(color: p.textDark, fontStyle: FontStyle.italic, height: 1.4, fontSize: 12.8)),
+        ),
+    ];
   }
 
   Widget _kv(ResultPalette p, String k, String v) => Padding(
@@ -586,6 +675,7 @@ Future<Uint8List> buildResultPdf(Map<String, dynamic> d) async {
       if (att != null) ...[title('Attendance'), pw.Text('Present ${att['attended']} of ${att['opened']} days  (${srFmt(att['percentage'])}%)', style: pw.TextStyle(fontSize: 9.5, color: text))],
       traitBlock('Affective Domain', srMaps(traits['affective'])),
       traitBlock('Psychomotor Skills', srMaps(traits['psychomotor'])),
+      ..._pdfCoaching(d, title, text),
       if (srStr(cm['teacher']).isNotEmpty || srStr(cm['proprietor']).isNotEmpty) title('Comments'),
       if (srStr(cm['teacher']).isNotEmpty)
         pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
@@ -604,4 +694,34 @@ Future<Uint8List> buildResultPdf(Map<String, dynamic> d) async {
     ],
   ));
   return doc.save();
+}
+
+/// strong / weak subjects, how to improve, advice and motivation for the PDF
+List<pw.Widget> _pdfCoaching(Map<String, dynamic> d, pw.Widget Function(String) title, PdfColor text) {
+  final good = srMaps(d['strong_subjects']), weak = srMaps(d['weak_subjects']);
+  final career = srMap(d['career']);
+  final tips = srMaps(career['weak_advice']);
+  final motivation = srStr(d['motivation']).trim();
+  String tipFor(String name) {
+    for (final t in tips) {
+      if (srStr(t['name']) == name) return srStr(t['tip']);
+    }
+    return '';
+  }
+
+  return [
+    if (good.isNotEmpty) ...[title('Strong subjects'), pw.Text(good.map((x) => '${x['name']} (${srFmt(x['score'])}%)').join(',  '), style: pw.TextStyle(fontSize: 9.5, color: text))],
+    if (weak.isNotEmpty) ...[
+      title('Needs improvement'),
+      pw.Text(weak.map((x) => '${x['name']} (${srFmt(x['score'])}%)').join(',  '), style: pw.TextStyle(fontSize: 9.5, color: text, fontWeight: pw.FontWeight.bold)),
+      for (final w in weak)
+        if (tipFor(srStr(w['name'])).isNotEmpty) pw.Padding(padding: const pw.EdgeInsets.only(top: 3), child: pw.Text('${w['name']}: ${tipFor(srStr(w['name']))}', style: pw.TextStyle(fontSize: 9, color: text))),
+    ],
+    if (srStr(career['advice']).isNotEmpty) ...[
+      title('Advice'),
+      if (srStr(career['tier']).isNotEmpty) pw.Text(srStr(career['tier']), style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: text)),
+      pw.Text('${srStr(career['posLine'])}${srStr(career['advice'])}', style: pw.TextStyle(fontSize: 9.5, color: text)),
+    ],
+    if (motivation.isNotEmpty) pw.Padding(padding: const pw.EdgeInsets.only(top: 8), child: pw.Text(motivation, style: pw.TextStyle(fontSize: 9.5, color: text, fontStyle: pw.FontStyle.italic))),
+  ];
 }

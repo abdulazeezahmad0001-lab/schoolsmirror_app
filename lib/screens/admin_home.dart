@@ -34,6 +34,7 @@ import 'flutter_vote_screen.dart'; // Vote portal
 import 'flutter_select_template_screen.dart'; // Select Template (free, assign to classes)
 import 'flutter_timetable_screen.dart'; // Timetable (add / edit / share / copy)
 import 'flutter_attendance_screen.dart'; // Student Attendance (daily register / PDF)
+import 'app_notice.dart';
 import 'flutter_term_attendance_screen.dart'; // Fill Attendance (term sheet printed on results)
 import 'flutter_payment_screen.dart'; // Student Fees (fees, record, verify, bank)
 import '../services/biometric_service.dart'; // fingerprint on / off switch
@@ -242,6 +243,10 @@ class _AdminHomeState extends State<AdminHome> {
     super.initState();
     PushNotificationService.instance.setOnOpen(_onPushOpen);
     _load();
+    // the "please update your app" notice (switched on / off on the website)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppNotice.check(context, 'admin');
+    });
   }
 
   @override
@@ -1171,9 +1176,9 @@ class _AdminHomeState extends State<AdminHome> {
                 child: Column(
                   children: [
                     _bankRow('Bank', bankName),
-                    Divider(height: 18, color: SM.glassLine),
+                    const Divider(height: 18, color: SM.glassLine),
                     _bankRow('Account Name', accountName),
-                    Divider(height: 18, color: SM.glassLine),
+                    const Divider(height: 18, color: SM.glassLine),
                     _bankRow('Account Number', accountNumber, copyable: true),
                   ],
                 ),
@@ -2321,8 +2326,8 @@ class _DonutPainter extends CustomPainter {
 
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Fingerprint sign-in: switch ON / OFF (drawer). ON asks for the password once, checks it with the server and
-// a fingerprint scan, then keeps the login details encrypted on this phone. OFF wipes them.
+// Fingerprint sign-in: switch ON / OFF (drawer). ON checks your fingerprint, then the school server switches it on for
+// your account (users.biometric_enabled) and gives this phone its own token. The password is never stored. OFF clears it.
 // ═══════════════════════════════════════════════════════════════════════════
 class _FingerprintSwitch extends StatefulWidget {
   const _FingerprintSwitch();
@@ -2343,7 +2348,7 @@ class _FingerprintSwitchState extends State<_FingerprintSwitch> {
 
   Future<void> _refresh() async {
     final sup = await BiometricService.support();
-    final on = sup == BioSupport.ready && await BiometricService.isEnrolled();
+    final on = sup != BioSupport.unsupported && await BiometricService.isEnrolled();
     if (!mounted) return;
     setState(() {
       _support = sup;
@@ -2355,25 +2360,20 @@ class _FingerprintSwitchState extends State<_FingerprintSwitch> {
   String get _sub {
     if (_busy) return 'Checking…';
     if (_support == BioSupport.unsupported) return 'Not available on this phone';
-    if (_support == BioSupport.notEnrolledOnPhone) return 'Add a fingerprint in phone settings';
-    return _on ? 'On · sign in with your fingerprint' : 'Off · sign in with your password';
+    return _on ? 'On · the school server checks it' : 'Off · sign in with your password';
   }
 
   Future<void> _toggle() async {
     if (_busy) return;
     if (_support == BioSupport.unsupported) {
-      smAlert(context, 'Fingerprint is not available', 'This phone does not support fingerprint sign-in, or the app cannot reach it.', icon: Icons.fingerprint_rounded, color: SM.amber);
-      return;
-    }
-    if (_support == BioSupport.notEnrolledOnPhone) {
-      smAlert(context, 'No fingerprint on this phone', 'Add a fingerprint (or face) in your phone Settings → Security first, then switch this on.', icon: Icons.fingerprint_rounded, color: SM.amber);
+      smAlert(context, 'Fingerprint is not available', 'This phone does not support fingerprint sign-in.', icon: Icons.fingerprint_rounded, color: SM.amber);
       return;
     }
     if (_on) {
-      final ok = await smConfirm(context, 'Switch fingerprint sign-in off?', 'Your saved login details will be removed from this phone. You will sign in with your password.', yes: 'Switch off', destructive: true, icon: Icons.fingerprint_rounded);
+      final ok = await smConfirm(context, 'Switch fingerprint sign-in off?', 'The school server will stop accepting fingerprint sign-in for you on this phone. You will sign in with your password.', yes: 'Switch off', destructive: true, icon: Icons.fingerprint_rounded);
       if (ok != true) return;
       setState(() => _busy = true);
-      await BiometricService.disable();
+      await BiometricService.disable(); // tells the server (clears the flag + this phone's token) and wipes it here
       try {
         await AppFlags.setBioPromptDeclined(true);
       } catch (_) {}
@@ -2397,54 +2397,30 @@ class _FingerprintSwitchState extends State<_FingerprintSwitch> {
       smAlert(context, 'Sign in again', 'Please log out and sign in with your password once, then switch fingerprint on.', icon: Icons.fingerprint_rounded, color: SM.amber);
       return;
     }
-    final c = TextEditingController();
-    final pass = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: SM.sheet,
-        title: const Text('Turn on fingerprint', style: TextStyle(color: SM.text, fontWeight: FontWeight.w800)),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Enter the password for $login. It is checked, then kept encrypted on this phone only.', style: const TextStyle(color: SM.muted, fontSize: 13, height: 1.4)),
-          const SizedBox(height: 12),
-          TextField(
-            controller: c,
-            obscureText: true,
-            autofocus: true,
-            style: const TextStyle(color: SM.text),
-            decoration: InputDecoration(labelText: 'Password', labelStyle: const TextStyle(color: SM.muted), enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: SM.glassLine)), focusedBorder: const OutlineInputBorder(borderSide: BorderSide(color: SM.cyan))),
-            onSubmitted: (v) => Navigator.pop(ctx, v),
-          ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Continue')),
-        ],
-      ),
-    );
-    c.dispose();
-    if (pass == null || pass.isEmpty || !mounted) return;
     setState(() => _busy = true);
     try {
-      // 1) the owner's fingerprint, 2) the password, checked with the server
-      final scanned = await BiometricService.authenticate(reason: 'Turn on fingerprint sign-in');
-      if (!scanned) {
+      // 1) the phone checks it is really you
+      final scan = await BiometricService.authenticateDetailed(reason: 'Turn on fingerprint sign-in');
+      if (scan == BioResult.notEnrolled) {
+        if (mounted) smAlert(context, 'No fingerprint on this phone', 'Add a fingerprint in your phone Settings → Security, then switch this on again.', icon: Icons.fingerprint_rounded, color: SM.amber);
+        return;
+      }
+      if (scan != BioResult.success) {
         if (mounted) smToast(context, 'Fingerprint not recognised.', kind: SmKind.error);
         return;
       }
-      final r = await ApiClient.login(login: login, password: pass, deviceId: 'flutter_device');
-      if (r['success'] != true) {
-        if (mounted) smToast(context, '${r['message'] ?? 'The password is not correct.'}', kind: SmKind.error);
+      // 2) the school server switches it on for your account (users.biometric_enabled) and gives this phone its own token
+      final done = await BiometricService.enable(login);
+      if (!mounted) return;
+      if (!done) {
+        smToast(context, 'Could not turn on fingerprint. Check your connection and try again.', kind: SmKind.error);
         return;
       }
-      await BiometricService.enable(login, pass);
       try {
         await AppFlags.setBioPromptDeclined(false);
       } catch (_) {}
-      if (!mounted) return;
       setState(() => _on = true);
       smToast(context, 'Fingerprint sign-in is on.', kind: SmKind.success);
-    } catch (_) {
-      if (mounted) smToast(context, 'Could not turn on fingerprint on this phone.', kind: SmKind.error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

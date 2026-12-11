@@ -233,27 +233,35 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
 
   Future<void> _toggleBio(bool v) async {
     if (!v) {
-      await BiometricService.disable();
-      setState(() => _bioOn = false);
-      if (mounted) smToast(context, 'Fingerprint login is off.', kind: SmKind.warn);
+      await BiometricService.disable(); // tells the school server and wipes this phone's token
+      if (mounted) {
+        setState(() => _bioOn = false);
+        smToast(context, 'Fingerprint login is off.', kind: SmKind.warn);
+      }
       return;
     }
-    final pass = await _askPassword('Turn on fingerprint', 'Enter your password once to confirm it is you. Next time you can sign in with your fingerprint.');
-    if (pass == null) return;
     final last = await AppFlags.lastLogin();
-    try {
-      final r = await ApiClient.login(login: last.id, password: pass, deviceId: 'flutter_device');
-      if (r['success'] != true) {
-        if (mounted) smToast(context, 'That password is not correct.', kind: SmKind.error);
-        return;
-      }
-      await BiometricService.enable(last.id, pass);
-      if (mounted) {
-        setState(() => _bioOn = true);
-        smToast(context, 'Fingerprint login is on.');
-      }
-    } catch (_) {
-      if (mounted) smToast(context, 'Could not turn on fingerprint. Check your internet.', kind: SmKind.error);
+    if (last.id.isEmpty) {
+      if (mounted) smToast(context, 'Please log out and sign in with your password once, then turn fingerprint on.', kind: SmKind.warn);
+      return;
+    }
+    // 1) the phone checks it is really you, 2) the school server switches it on for your account
+    final scan = await BiometricService.authenticateDetailed(reason: 'Turn on fingerprint login');
+    if (scan == BioResult.notEnrolled) {
+      if (mounted) smToast(context, 'Add a fingerprint in your phone Settings → Security first.', kind: SmKind.warn);
+      return;
+    }
+    if (scan != BioResult.success) {
+      if (mounted) smToast(context, 'Fingerprint not recognised.', kind: SmKind.error);
+      return;
+    }
+    final done = await BiometricService.enable(last.id);
+    if (!mounted) return;
+    if (done) {
+      setState(() => _bioOn = true);
+      smToast(context, 'Fingerprint login is on.');
+    } else {
+      smToast(context, 'Could not turn on fingerprint. Check your internet.', kind: SmKind.error);
     }
   }
 
@@ -312,17 +320,9 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
                     });
                     final r = await StudentApi.call(widget.token, 'change_password', form: {'current_password': cur.text, 'new_password': nw.text});
                     if (r['success'] == true) {
-                      // a saved fingerprint login would still hold the OLD password
-                      if (_bioOn) {
-                        try {
-                          await BiometricService.disable();
-                        } catch (_) {}
-                      }
+                      // fingerprint login does not depend on the password (the server keeps a token for this phone)
                       if (ctx.mounted) Navigator.pop(ctx);
-                      if (mounted) {
-                        setState(() => _bioOn = false);
-                        smToast(context, _bioAvail ? 'Password changed. Turn fingerprint login on again in Settings.' : 'Password changed successfully.');
-                      }
+                      if (mounted) smToast(context, 'Password changed successfully.');
                     } else {
                       setS(() {
                         busy = false;
@@ -444,7 +444,7 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
             ),
             _switch(Icons.notifications_active_rounded, SM.orange, 'Push notifications', 'New assignments and published results', _pushOn, _togglePush),
             if (_pushOn) _tap(Icons.send_rounded, SM.cyan, 'Send a test notification', 'Check that this phone receives alerts', _testPush),
-            if (_bioAvail) _switch(Icons.fingerprint_rounded, SM.green, 'Fingerprint login', _bioOn ? 'On — sign in with your fingerprint' : 'Sign in without typing your password', _bioOn, _toggleBio),
+            if (_bioAvail) _switch(Icons.fingerprint_rounded, SM.green, 'Fingerprint login', _bioOn ? 'On — the school checks your fingerprint login' : 'Sign in without typing your password', _bioOn, _toggleBio),
             _tap(Icons.key_rounded, SM.violet, 'Change password', 'Use a strong password you do not share', _changePassword),
             _tap(Icons.delete_sweep_rounded, SM.amber, 'Clear saved data', 'Free space used by offline copies', _clearData),
           ]),

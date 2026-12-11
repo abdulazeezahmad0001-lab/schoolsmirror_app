@@ -12,6 +12,7 @@ import 'student_assignments_screen.dart';
 import 'student_profile_screen.dart';
 import 'student_results_hub_screen.dart'; // replaces student_results_screen.dart (old results stay open without a PIN)
 import 'student_timetable_screen.dart';
+import 'app_notice.dart';
 import 'student_attendance_screen.dart';
 import 'student_payment_screen.dart';
 import 'student_vote_screen.dart';
@@ -37,6 +38,9 @@ class _StudentHomeState extends State<StudentHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     PushNotificationService.instance.setOnOpen(_onPushOpen);
     _boot();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppNotice.check(context, 'student');
+    });
   }
 
   @override
@@ -84,6 +88,13 @@ class _StudentHomeState extends State<StudentHome> with WidgetsBindingObserver {
     if (screen == 'assignments') {
       _openAssignment.value = int.tryParse('${data['assignment_id'] ?? ''}');
       setState(() => _tab = 1);
+    } else if (screen == 'results') {
+      // "Your result is ready": open My Results
+      setState(() => _tab = 0);
+      final t = _token;
+      if (t != null) Navigator.of(context).push(MaterialPageRoute(builder: (_) => StudentResultsHubScreen(token: t)));
+    } else if (screen == 'update') {
+      setState(() => _tab = 0); // the update notice itself pops up when the app opens
     } else {
       setState(() => _tab = 2);
     }
@@ -379,6 +390,7 @@ class _DashboardTabState extends State<_DashboardTab> {
           crossAxisSpacing: 10,
           childAspectRatio: .86,
           children: [
+            _quick('Assignments', Icons.assignment_rounded, SM.brand, SM.blueLight, () => widget.onGoto(1)),
             _quick('Timetable', Icons.calendar_month_rounded, SM.violet2, SM.violet, _openTimetable),
             _quick('Attendance', Icons.how_to_reg_rounded, SM.cyan2, SM.cyan, _openAttendance),
             _quick('Payment', Icons.payments_rounded, SM.rose2, SM.rose, _openPayment),

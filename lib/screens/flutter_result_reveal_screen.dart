@@ -4,11 +4,13 @@
 // position, subjects, total, performance, remarks, weak / strong subjects) with the history strip,
 // Prev / Next, progress bar, and the final reveal (average counter, grade label, position, career
 // suggestion, confetti, "View Full Result").
-// Background music and the video recording of the web page are not included (browser-only features).
-// Needs flutter_result_common.dart
+// Background music: the audio the school uploaded for this term (result_audio_admin_panel.php) plays in a loop; tap the
+// speaker to mute. The slides also show the weak / strong SUBJECT NAMES, how to improve, and a motivation line.
+// Needs flutter_result_common.dart and the audioplayers package.
 
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'flutter_result_common.dart';
 
@@ -19,8 +21,9 @@ class _RevealCard {
 }
 
 class FlutterResultRevealScreen extends StatefulWidget {
-  final Map<String, dynamic> card; // data of `student_card`
-  const FlutterResultRevealScreen({super.key, required this.card});
+  final Map<String, dynamic> card; // data of `student_card` (or the `reveal` block of the student result)
+  final String? audioUrl; // background music; when null the card's own audio_url is used
+  const FlutterResultRevealScreen({super.key, required this.card, this.audioUrl});
 
   @override
   State<FlutterResultRevealScreen> createState() => _FlutterResultRevealScreenState();
@@ -40,6 +43,8 @@ class _FlutterResultRevealScreenState extends State<FlutterResultRevealScreen> w
   int _idx = 0;
   Timer? _auto;
   late final List<_RevealCard> _cards;
+  AudioPlayer? _player;
+  bool _muted = false;
 
   Map<String, dynamic> get _school => rMap(widget.card['school']);
   Map<String, dynamic> get _student => rMap(widget.card['student']);
@@ -56,7 +61,10 @@ class _FlutterResultRevealScreenState extends State<FlutterResultRevealScreen> w
     final good = rMaps(widget.card['good_subjects']);
     final tc = '${widget.card['teacher_comment'] ?? ''}';
     final pc = '${widget.card['proprietor_comment'] ?? ''}';
-    String cut(String s) => s.length > 55 ? '${s.substring(0, 55)}…' : s;
+    String cut(String s, [int n = 55]) => s.length > n ? '${s.substring(0, n)}…' : s;
+    String names(List<Map<String, dynamic>> l) => l.map((e) => '${e['name'] ?? e['subject_name'] ?? e['subject'] ?? ''}').where((e) => e.isNotEmpty).join(', ');
+    final weakAdvice = rMaps(widget.card['weak_advice']);
+    final motivation = '${widget.card['motivation'] ?? ''}'.trim();
     _cards = [
       _RevealCard('👤', 'Full Name', '${_student['fullname'] ?? ''}', const Color(0xFF00E5FF)),
       _RevealCard('🏫', 'School', '${_school['name'] ?? ''}', const Color(0xFFB388FF)),
@@ -70,16 +78,40 @@ class _FlutterResultRevealScreenState extends State<FlutterResultRevealScreen> w
       _RevealCard('🌟', 'Performance', '${perfEmoji(_avgPct)} ${perfLabel(_avgPct)}', _gc),
       if (tc.isNotEmpty) _RevealCard('💬', "Teacher's Remark", cut(tc), const Color(0xFF80CBC4)),
       if (pc.isNotEmpty) _RevealCard('🎓', "Principal's Remark", cut(pc), const Color(0xFFFFCC02)),
-      if (weak.isNotEmpty) _RevealCard('⚠️', 'Needs Improvement', '${weak.length} subject${weak.length > 1 ? 's' : ''} below 50%', const Color(0xFFFF5252)),
-      if (good.isNotEmpty) _RevealCard('🔥', 'Strong Subjects', '${good.length} subject${good.length > 1 ? 's' : ''} above 70%', const Color(0xFF76FF03)),
+      if (good.isNotEmpty) _RevealCard('🔥', 'Strong Subjects', cut(names(good), 70), const Color(0xFF76FF03)),
+      if (weak.isNotEmpty) _RevealCard('⚠️', 'Needs Improvement', cut(names(weak), 70), const Color(0xFFFF5252)),
+      for (final w in weakAdvice.take(2)) _RevealCard('🛠️', 'Improve ${w['name']}', cut('${w['tip']}', 95), const Color(0xFFFFAB40)),
+      if (motivation.isNotEmpty) _RevealCard('💡', 'Keep Going', cut(motivation, 110), const Color(0xFF18FFFF)),
     ];
     // intro -> first card after a short pause
     _auto = Timer(const Duration(milliseconds: 2600), _startCards);
+    _startMusic();
+  }
+
+  Future<void> _startMusic() async {
+    final url = (widget.audioUrl ?? '${widget.card['audio_url'] ?? ''}').trim();
+    if (url.isEmpty) return;
+    try {
+      final p = AudioPlayer();
+      _player = p;
+      await p.setReleaseMode(ReleaseMode.loop);
+      await p.setVolume(_muted ? 0 : 0.45);
+      await p.play(UrlSource(url));
+    } catch (_) {
+      // no sound is better than no result: the slides carry on without it
+    }
+  }
+
+  void _toggleMute() {
+    setState(() => _muted = !_muted);
+    _player?.setVolume(_muted ? 0 : 0.45);
   }
 
   @override
   void dispose() {
     _auto?.cancel();
+    _player?.stop();
+    _player?.dispose();
     _bg.dispose();
     _conf.dispose();
     _count.dispose();
@@ -151,6 +183,8 @@ class _FlutterResultRevealScreenState extends State<FlutterResultRevealScreen> w
           ),
           if (_phase == 2) Positioned.fill(child: IgnorePointer(child: AnimatedBuilder(animation: _conf, builder: (_, __) => CustomPaint(painter: _ConfettiPainter(_bits, _conf.value))))),
           Positioned(top: 4, left: 4, child: SafeArea(child: IconButton(icon: const Icon(Icons.close, color: Colors.white54), onPressed: () => Navigator.of(context).maybePop()))),
+          if ('${widget.audioUrl ?? widget.card['audio_url'] ?? ''}'.trim().isNotEmpty)
+            Positioned(top: 4, right: 4, child: SafeArea(child: IconButton(tooltip: _muted ? 'Sound on' : 'Mute', icon: Icon(_muted ? Icons.volume_off_rounded : Icons.volume_up_rounded, color: Colors.white54), onPressed: _toggleMute))),
         ]),
       ),
     );
@@ -304,6 +338,7 @@ class _FlutterResultRevealScreenState extends State<FlutterResultRevealScreen> w
             ]),
           ),
         ],
+        ..._finalExtras(),
         const SizedBox(height: 24),
         Container(
           decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF8B5CF6), Color(0xFFEC4899)]), borderRadius: BorderRadius.circular(40), boxShadow: [BoxShadow(color: const Color(0xFF8B5CF6).withOpacity(0.5), blurRadius: 20, offset: const Offset(0, 8))]),
@@ -322,6 +357,43 @@ class _FlutterResultRevealScreenState extends State<FlutterResultRevealScreen> w
         TextButton.icon(onPressed: _replay, icon: const Icon(Icons.replay, size: 16), label: const Text('Replay reveal')),
       ]),
     );
+  }
+
+  /// weak subjects with a tip each, and the motivation line
+  List<Widget> _finalExtras() {
+    final weakAdvice = rMaps(widget.card['weak_advice']);
+    final motivation = '${widget.card['motivation'] ?? ''}'.trim();
+    return [
+      if (weakAdvice.isNotEmpty) ...[
+        const SizedBox(height: 14),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: Colors.white.withOpacity(0.06), borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFFFAB40).withOpacity(0.45))),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('🛠️ How to improve', style: TextStyle(color: Color(0xFFFFAB40), fontWeight: FontWeight.w800, fontSize: 14.5)),
+            const SizedBox(height: 8),
+            for (final w in weakAdvice)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text.rich(TextSpan(style: const TextStyle(color: Color(0xFFE2E8F0), height: 1.45, fontSize: 13), children: [
+                  TextSpan(text: '${w['name']}', style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white)),
+                  TextSpan(text: ' (${rNum(w['score'])}%) — ${w['tip']}'),
+                ])),
+              ),
+          ]),
+        ),
+      ],
+      if (motivation.isNotEmpty) ...[
+        const SizedBox(height: 14),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: const Color(0xFF18FFFF).withOpacity(0.07), borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFF18FFFF).withOpacity(0.35))),
+          child: Text('💡 $motivation', textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFB2FFFF), height: 1.5, fontSize: 13.5, fontStyle: FontStyle.italic)),
+        ),
+      ],
+    ];
   }
 
   Widget _pill(String k, String v) => Container(

@@ -24,6 +24,10 @@
         android:icon="@mipmap/launcher_icon"
         android:allowBackup="false"
         android:usesCleartextTraffic="false">  <!-- backup off: a reinstall must not restore old encrypted data without its key; cleartext off: the API is https -->
+
+        <!-- push notifications: the small icon + colour shown in the status bar (files: res/drawable/ic_stat_notification.xml, res/values/colors_notification.xml) -->
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_notification" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/notification_color" />
         
         <activity
             android:name=".MainActivity"
