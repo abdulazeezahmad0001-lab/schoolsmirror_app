@@ -12,6 +12,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import 'flutter_result_common.dart';
 
 class _RevealCard {
@@ -166,6 +168,39 @@ class _FlutterResultRevealScreenState extends State<FlutterResultRevealScreen> w
     });
     _auto?.cancel();
     _auto = Timer(const Duration(milliseconds: 1800), _startCards);
+  }
+
+  /// Share a plain-text summary of the reveal (average, position, strong/weak subjects).
+  /// For a true MP4 of the animation, add a screen-recording package (e.g. flutter_screen_recording)
+  /// and record while _phase runs from 0 → 2; that is intentionally left out of the core app.
+  Future<void> _shareReveal() async {
+    final name = '${_student['fullname'] ?? ''}';
+    final school = '${_school['name'] ?? ''}';
+    final pos = '${_sum['position'] ?? ''}'.trim();
+    final session = '${widget.card['session_name'] ?? ''}';
+    final term = '${widget.card['term_name'] ?? ''}';
+    final weak = rMaps(widget.card['weak_subjects']).map((e) => '${e['name'] ?? ''}').where((e) => e.isNotEmpty).join(', ');
+    final good = rMaps(widget.card['good_subjects']).map((e) => '${e['name'] ?? ''}').where((e) => e.isNotEmpty).join(', ');
+    final text = '''
+Result Reveal — $school
+$name
+$session · $term
+
+Average: ${rNum(_avgPct)}%  (${perfLabel(_avgPct)})
+Position: ${pos.isEmpty ? '—' : pos}
+Subjects: ${rInt(_sum['subject_count'])}
+Total: ${rNum(_sum['total_score'])} pts
+${good.isNotEmpty ? 'Strong: $good\n' : ''}${weak.isNotEmpty ? 'Needs improvement: $weak\n' : ''}
+Shared from SchoolsMirror
+'''.trim();
+    try {
+      await Share.share(text, subject: 'Result Reveal — $name');
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Summary copied to clipboard'), behavior: SnackBarBehavior.floating));
+      }
+    }
   }
 
   // ───────────────────────────── BUILD ─────────────────────────────
@@ -390,6 +425,19 @@ class _FlutterResultRevealScreenState extends State<FlutterResultRevealScreen> w
               ),
             ),
           ),
+        ),
+        const SizedBox(height: 10),
+        // Share / save the reveal summary (text). Full MP4 of the animation needs a screen-recording package.
+        OutlinedButton.icon(
+          onPressed: _shareReveal,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.white70,
+            side: const BorderSide(color: Colors.white24),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+          ),
+          icon: const Icon(Icons.share_rounded, size: 18),
+          label: const Text('Share / Save summary', style: TextStyle(fontWeight: FontWeight.w700)),
         ),
         TextButton.icon(onPressed: _replay, icon: const Icon(Icons.replay, size: 16), label: const Text('Replay reveal')),
       ]),

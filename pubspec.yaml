@@ -26,6 +26,7 @@ dependencies:
   image: ^4.2.0
   audioplayers: ^6.8.1
   webview_flutter: ^4.14.1
+  share_plus: ^10.1.4   # Share / Save result reveal summary
 
 dev_dependencies:
   flutter_test:

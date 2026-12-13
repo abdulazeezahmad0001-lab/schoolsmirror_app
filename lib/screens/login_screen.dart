@@ -12,6 +12,9 @@ import 'push_notification_service.dart';
 /// Login: glass card over the slideshow, "welcome back" mode for returning users,
 /// fingerprint button always shown on phones (turn it on after the first password login, or from the admin menu),
 /// logo preloader while signing in.
+///
+/// Roles that share this screen: portaladmin, subadmin, teacher, student.
+/// Only role == "student" goes to the student portal; everyone else goes to admin home.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -79,8 +82,17 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       setState(() {
         _bioSupport = support;
         _bioEnrolled = enrolled;
-        if (enrolled) _bioStatus = 'Fingerprint is ready';
+        if (enrolled) {
+          _bioStatus = 'Fingerprint is ready';
+        } else if (support == BioSupport.notEnrolledOnPhone) {
+          _bioStatus = 'Add a fingerprint in your phone settings';
+        } else if (support == BioSupport.unsupported) {
+          _bioStatus = null;
+        } else {
+          _bioStatus = 'Fingerprint — turn it on after you sign in';
+        }
       });
+      // Auto-prompt only when enrolled AND we know this is a returning user
       if (enrolled && _returning) {
         await Future.delayed(const Duration(milliseconds: 800));
         if (mounted && !_loading && !_bioLoading) _biometricLogin();
@@ -106,7 +118,8 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     });
     var navigated = false;
     try {
-      final result = await ApiClient.login(login: login, password: pass, deviceId: 'flutter_device');
+      final deviceId = await BiometricService.deviceId();
+      final result = await ApiClient.login(login: login, password: pass, deviceId: deviceId);
       if (!mounted) return;
       if (result['success'] == true) {
         navigated = await _afterLogin(result, login, pass, viaBio: false);
@@ -129,38 +142,67 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     }
   }
 
+  /// Normalise role so portaladmin / subadmin / teacher never land on the student portal.
+  static String _normaliseRole(String raw) {
+    final r = raw.toLowerCase().trim();
+    if (r == 'student') return 'student';
+    if (r == 'portaladmin' || r == 'admin' || r == 'portal_admin') return 'portaladmin';
+    if (r == 'subadmin' || r == 'sub_admin') return 'subadmin';
+    if (r == 'teacher') return 'teacher';
+    // Unknown → admin home (safer than student portal for staff accounts)
+    return r.isEmpty ? '' : 'teacher';
+  }
+
   /// remember the user, offer fingerprint, start push, open the right home. Returns true when it navigated.
   Future<bool> _afterLogin(Map<String, dynamic> result, String login, String pass, {required bool viaBio}) async {
     final data = result['data'] is Map ? Map<String, dynamic>.from(result['data']) : <String, dynamic>{};
-    final role = '${data['role'] ?? ''}';
-    final name = '${data['fullname'] ?? data['name'] ?? data['username'] ?? ''}'.trim();
+    // Prefer nested data.role, fall back to top-level role some older endpoints send
+    final roleRaw = '${data['role'] ?? result['role'] ?? ''}';
+    final role = _normaliseRole(roleRaw);
+    final name = '${data['fullname'] ?? data['name'] ?? data['username'] ?? data['schoolname'] ?? ''}'.trim();
+
     // never let phone storage hold up signing in: remember the user in the background
-    unawaited(AppFlags.saveLastLogin(id: login, name: name.isNotEmpty ? name : (_last.id == login ? _last.name : ''), role: role).timeout(const Duration(seconds: 5), onTimeout: () {}).catchError((_) {}));
+    unawaited(AppFlags.saveLastLogin(
+      id: login,
+      name: name.isNotEmpty ? name : (_last.id == login ? _last.name : ''),
+      role: role,
+    ).timeout(const Duration(seconds: 5), onTimeout: () {}).catchError((_) {}));
 
     // fingerprint sign-in: offered once, the Opay way (the phone's fingerprint prompt appears when you tap Enable)
-    if (!viaBio && _bioSupport != BioSupport.unsupported && !_bioEnrolled && mounted) {
+    if (!viaBio && _bioSupport == BioSupport.ready && !_bioEnrolled && mounted) {
       var serverOn = false;
       try {
         serverOn = await ApiClient.biometricStatus(await BiometricService.deviceId());
       } catch (_) {}
       if (serverOn) {
         // the school server already has it ON for this phone (the phone only lost its copy): restore it quietly, no pop-up
-        if (await BiometricService.enable(login)) _bioEnrolled = true;
+        if (await BiometricService.enable(login)) {
+          _bioEnrolled = true;
+          if (mounted) setState(() => _bioStatus = 'Fingerprint is ready');
+        }
       } else {
         var declined = false;
         try {
           declined = await AppFlags.bioPromptDeclined().timeout(const Duration(seconds: 3));
         } catch (_) {}
         if (!declined && mounted) {
-          final yes = await smConfirm(context, 'Use fingerprint next time?',
-              'Sign in faster with your fingerprint. Your password is NOT saved on the phone — the school server checks it. You can switch this off any time in Settings → Security.',
-              yes: 'Enable', no: 'Not now', icon: Icons.fingerprint_rounded);
+          final yes = await smConfirm(
+            context,
+            'Use fingerprint next time?',
+            'Sign in faster with your fingerprint. Your password is NOT saved on the phone — the school server checks it. You can switch this off any time in Settings → Security.',
+            yes: 'Enable',
+            no: 'Not now',
+            icon: Icons.fingerprint_rounded,
+          );
           if (yes == true && mounted) {
             final r = await BiometricService.enableWithFingerprint(login);
             if (r.ok) {
               _bioEnrolled = true;
               unawaited(AppFlags.setBioPromptDeclined(false).catchError((_) {}));
-              if (mounted) smToast(context, 'Fingerprint sign-in is on.');
+              if (mounted) {
+                setState(() => _bioStatus = 'Fingerprint is ready');
+                smToast(context, 'Fingerprint sign-in is on.');
+              }
             } else if (mounted) {
               if (r.needsPhoneSetup) {
                 await smAlert(context, 'No fingerprint on this phone', r.message, icon: Icons.fingerprint_rounded, color: SM.amber);
@@ -176,7 +218,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     }
     _startPush();
     if (!mounted) return false;
-    _routeByRole(role.isNotEmpty ? role : _last.role);
+    _routeByRole(role.isNotEmpty ? role : _normaliseRole(_last.role));
     return true;
   }
 
@@ -192,13 +234,33 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   // ───────────────────────────── fingerprint login ─────────────────────────────
   Future<void> _biometricLogin() async {
     if (_bioSupport == BioSupport.unsupported) {
-      smAlert(context, 'Fingerprint is not available', 'This phone does not support fingerprint sign-in. Please sign in with your password.', icon: Icons.fingerprint_rounded, color: SM.amber);
+      smAlert(
+        context,
+        'Fingerprint is not available',
+        'This phone does not support fingerprint sign-in. Please sign in with your password.',
+        icon: Icons.fingerprint_rounded,
+        color: SM.amber,
+      );
+      return;
+    }
+    if (_bioSupport == BioSupport.notEnrolledOnPhone) {
+      smAlert(
+        context,
+        'No fingerprint on this phone',
+        'Add a fingerprint (or face unlock) in your phone Settings → Security, then come back and sign in with your password once to turn fingerprint sign-in on in the app.',
+        icon: Icons.fingerprint_rounded,
+        color: SM.amber,
+      );
       return;
     }
     if (!_bioEnrolled) {
-      smAlert(context, 'Turn on fingerprint sign-in',
-          'Sign in with your password once and tap “Enable” when the app asks. You can switch it on or off any time in Settings → Security.',
-          icon: Icons.fingerprint_rounded, color: SM.blueLight);
+      smAlert(
+        context,
+        'Turn on fingerprint sign-in',
+        'Sign in with your password once and tap “Enable” when the app asks. You can switch it on or off any time in Settings → Security.',
+        icon: Icons.fingerprint_rounded,
+        color: SM.blueLight,
+      );
       return;
     }
     setState(() {
@@ -215,7 +277,13 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         switch (scan) {
           case BioResult.notEnrolled:
             setState(() => _bioStatus = null);
-            smAlert(context, 'No fingerprint on this phone', 'Add a fingerprint in your phone Settings → Security, then try again. You can still sign in with your password.', icon: Icons.fingerprint_rounded, color: SM.amber);
+            smAlert(
+              context,
+              'No fingerprint on this phone',
+              'Add a fingerprint in your phone Settings → Security, then try again. You can still sign in with your password.',
+              icon: Icons.fingerprint_rounded,
+              color: SM.amber,
+            );
             break;
           case BioResult.notAvailable:
             setState(() => _bioStatus = 'Fingerprint is not available. Enter your password instead.');
@@ -237,7 +305,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         if (mounted) {
           setState(() {
             _bioEnrolled = false;
-            _bioStatus = null;
+            _bioStatus = 'Fingerprint was reset. Sign in with your password once.';
           });
         }
         return;
@@ -276,11 +344,12 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   }
 
   void _routeByRole(String role) {
-    // students -> student portal; portaladmin, subadmin and teacher share the admin home
-    final r = role.toLowerCase().trim();
+    // ONLY exact student → student portal. portaladmin / subadmin / teacher → admin home.
+    final r = _normaliseRole(role);
     if (r == 'student') {
       Navigator.of(context).pushReplacementNamed('/student');
     } else {
+      // portaladmin, subadmin, teacher, or unknown staff → admin
       Navigator.of(context).pushReplacementNamed('/admin');
     }
   }
@@ -394,8 +463,11 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           width: 84,
           height: 84,
           padding: const EdgeInsets.all(3.5),
-          decoration: BoxDecoration(shape: BoxShape.circle, gradient: const SweepGradient(colors: [Color(0xFFF7941D), Color(0xFFFF4D8D), Color(0xFF6C8CE0), Color(0xFF22D3EE), Color(0xFFF7941D)]),
-              boxShadow: [BoxShadow(color: SM.a(SM.orange, .35), blurRadius: 26)]),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: const SweepGradient(colors: [Color(0xFFF7941D), Color(0xFFFF4D8D), Color(0xFF6C8CE0), Color(0xFF22D3EE), Color(0xFFF7941D)]),
+            boxShadow: [BoxShadow(color: SM.a(SM.orange, .35), blurRadius: 26)],
+          ),
           child: Container(
             padding: const EdgeInsets.all(9),
             decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
@@ -428,7 +500,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Your ID number', style: TextStyle(color: Color(0xFFDDE6F7), fontSize: 11.5)),
+              const Text('Your ID / email', style: TextStyle(color: Color(0xFFDDE6F7), fontSize: 11.5)),
               Text(_last.id, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: .4)),
             ]),
           ),
@@ -458,8 +530,14 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         textInputAction: TextInputAction.done,
         style: const TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w600),
         cursorColor: SM.orange,
-        decoration: _dec('Enter your password', Icons.lock_outline_rounded,
-            suffix: IconButton(icon: Icon(_obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: SM.muted, size: 21), onPressed: () => setState(() => _obscure = !_obscure))),
+        decoration: _dec(
+          'Enter your password',
+          Icons.lock_outline_rounded,
+          suffix: IconButton(
+            icon: Icon(_obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: SM.muted, size: 21),
+            onPressed: () => setState(() => _obscure = !_obscure),
+          ),
+        ),
         onSubmitted: (_) => _passwordLogin(),
       );
 
@@ -485,12 +563,26 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           child: Container(
             width: 46,
             height: 46,
-            decoration: BoxDecoration(shape: BoxShape.circle, gradient: SM.brand, boxShadow: [BoxShadow(color: SM.a(SM.blueLight, .4), blurRadius: 14)], border: Border.all(color: SM.a(Colors.white, .35), width: 1.2)),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: SM.brand,
+              boxShadow: [BoxShadow(color: SM.a(SM.blueLight, .4), blurRadius: 14)],
+              border: Border.all(color: SM.a(Colors.white, .35), width: 1.2),
+            ),
             child: const Icon(Icons.fingerprint_rounded, color: Colors.white, size: 26),
           ),
         ),
         const SizedBox(height: 6),
-        Text(_bioStatus ?? (_bioEnrolled ? 'Use fingerprint' : (_bioSupport == BioSupport.notEnrolledOnPhone ? 'Add a fingerprint in your phone settings' : 'Fingerprint — turn it on after you sign in')), textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFE8EEFB), fontSize: 11.5, fontWeight: FontWeight.w600)),
+        Text(
+          _bioStatus ??
+              (_bioEnrolled
+                  ? 'Use fingerprint'
+                  : (_bioSupport == BioSupport.notEnrolledOnPhone
+                      ? 'Add a fingerprint in your phone settings'
+                      : 'Fingerprint — turn it on after you sign in')),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Color(0xFFE8EEFB), fontSize: 11.5, fontWeight: FontWeight.w600),
+        ),
       ]);
 }
 
@@ -499,8 +591,7 @@ class _AnimatedLoginBackground extends StatefulWidget {
   const _AnimatedLoginBackground();
 
   @override
-  State<_AnimatedLoginBackground> createState() =>
-      _AnimatedLoginBackgroundState();
+  State<_AnimatedLoginBackground> createState() => _AnimatedLoginBackgroundState();
 }
 
 class _AnimatedLoginBackgroundState extends State<_AnimatedLoginBackground> {
@@ -508,7 +599,6 @@ class _AnimatedLoginBackgroundState extends State<_AnimatedLoginBackground> {
   int _currentPage = 0;
   Timer? _timer;
 
-  // The two images from your folder
   final List<String> _images = [
     'assets/images/login_bg.jpg',
     'assets/images/image.jpg',
@@ -527,7 +617,6 @@ class _AnimatedLoginBackgroundState extends State<_AnimatedLoginBackground> {
       } else {
         _currentPage = 0;
       }
-
       if (_pageController.hasClients) {
         _pageController.animateToPage(
           _currentPage,
@@ -549,11 +638,11 @@ class _AnimatedLoginBackgroundState extends State<_AnimatedLoginBackground> {
   Widget build(BuildContext context) {
     return PageView.builder(
       controller: _pageController,
-      physics: const NeverScrollableScrollPhysics(), // Prevents swiping manually
+      physics: const NeverScrollableScrollPhysics(),
       itemCount: _images.length,
       itemBuilder: (context, index) {
         return AnimatedScale(
-          scale: 1.05, // Slight zoom prevents blank edges during slide
+          scale: 1.05,
           duration: const Duration(seconds: 6),
           child: Image.asset(
             _images[index],
@@ -563,11 +652,7 @@ class _AnimatedLoginBackgroundState extends State<_AnimatedLoginBackground> {
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
-                  colors: [
-                    Color(0xFF0A1929),
-                    Color(0xFF132F4C),
-                    Color(0xFF0A1929),
-                  ],
+                  colors: [Color(0xFF0A1929), Color(0xFF132F4C), Color(0xFF0A1929)],
                 ),
               ),
             ),
