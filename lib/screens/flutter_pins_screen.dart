@@ -243,6 +243,9 @@ class _FlutterPinsScreenState extends State<FlutterPinsScreen> {
         ),
       );
 
+  // Status colour, matching the filter chips.
+  Color _sc(String st) => st == 'unused' ? SM.green : (st == 'used' ? SM.orange : (st == 'expired' ? SM.rose : SM.blueLight));
+
   Widget _pinTile(Map<String, dynamic> p) {
     final st = smStr(p['status']);
     final c = _sc(st);
