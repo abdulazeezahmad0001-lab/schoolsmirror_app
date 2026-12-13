@@ -1,15 +1,17 @@
 // flutter_student_result_pdf_screen.dart
 // Admin: one student's result drawn with the template the admin chose for that class (the website's own design),
-// ready to view, share, print or save as a PDF. Opened from Download Results.
+// shown straight away in the phone's web view (no waiting for a PDF). From the menu: save it as a PDF, or open the
+// classic card (slides / Reveal).
 // API: https://schoolsmirror.com/flutter_result_tools.php (action student_result_html)
-// Needs: flutter_result_tools_api.dart, result_template_pdf.dart, flutter_result_common.dart, flutter_result_card_screen.dart
+// Needs: flutter_result_tools_api.dart, result_template_web.dart, result_template_pdf.dart, flutter_result_common.dart, flutter_result_card_screen.dart
 
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
 import 'flutter_result_card_screen.dart';
 import 'flutter_result_common.dart';
 import 'flutter_result_tools_api.dart';
 import 'result_template_pdf.dart';
+import 'result_template_web.dart';
 
 class FlutterStudentResultPdfScreen extends StatefulWidget {
   final String? token;
@@ -23,10 +25,10 @@ class FlutterStudentResultPdfScreen extends StatefulWidget {
 
 class _FlutterStudentResultPdfScreenState extends State<FlutterStudentResultPdfScreen> {
   String? _token;
-  bool _loading = true;
+  bool _loading = true, _pdfBusy = false;
   String? _error;
   String _template = '';
-  Uint8List? _bytes;
+  String? _html;
 
   @override
   void initState() {
@@ -47,20 +49,21 @@ class _FlutterStudentResultPdfScreenState extends State<FlutterStudentResultPdfS
         'session_id': '${widget.sessionId}',
         'term_id': '${widget.termId}',
         'class_id': '${widget.classId}',
-      });
+      }).timeout(const Duration(seconds: 50));
       if (r['success'] != true) throw Exception(r['message'] ?? 'Could not load the result');
       final d = toolsMap(r['data']);
-      final bytes = await templateHtmlToPdf('${d['html']}');
+      final html = '${d['html'] ?? ''}';
+      if (html.isEmpty) throw Exception('The report card came back empty. Try the classic card from the menu.');
       if (!mounted) return;
       setState(() {
-        _bytes = bytes;
+        _html = html;
         _template = '${d['template_name'] ?? ''}';
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e'.replaceFirst('Exception: ', '');
+        _error = '$e'.replaceFirst('Exception: ', '').replaceFirst('TimeoutException after 0:00:50.000000: Future not completed', 'The school server took too long to answer.');
         _loading = false;
       });
     }
@@ -70,6 +73,20 @@ class _FlutterStudentResultPdfScreenState extends State<FlutterStudentResultPdfS
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => FlutterResultCardScreen(token: _token, idnumber: widget.idnumber, sessionId: widget.sessionId, termId: widget.termId, classId: widget.classId, studentName: widget.studentName),
     ));
+  }
+
+  Future<void> _savePdf() async {
+    final html = _html;
+    if (html == null || _pdfBusy) return;
+    setState(() => _pdfBusy = true);
+    final bytes = await templateHtmlToPdfSafe(html);
+    if (!mounted) return;
+    setState(() => _pdfBusy = false);
+    if (bytes == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('This phone could not make the template PDF. Open the classic card from the menu to download.'), behavior: SnackBarBehavior.floating));
+      return;
+    }
+    await Printing.sharePdf(bytes: bytes, filename: 'Result_${widget.studentName}.pdf'.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_'));
   }
 
   @override
@@ -92,16 +109,18 @@ class _FlutterStudentResultPdfScreenState extends State<FlutterStudentResultPdfS
               onSelected: (v) {
                 if (v == 'classic') _classic();
                 if (v == 'reload') _load();
+                if (v == 'pdf') _savePdf();
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'reload', child: ListTile(dense: true, leading: Icon(Icons.refresh), title: Text('Reload'))),
-                PopupMenuItem(value: 'classic', child: ListTile(dense: true, leading: Icon(Icons.auto_awesome), title: Text('Classic card (Reveal)'))),
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'classic', child: ListTile(dense: true, leading: Icon(Icons.auto_awesome), title: Text('Classic card (slides)'))),
+                PopupMenuItem(value: 'pdf', enabled: _html != null && !_pdfBusy, child: ListTile(dense: true, leading: const Icon(Icons.picture_as_pdf), title: Text(_pdfBusy ? 'Preparing PDF…' : 'Save as PDF'))),
+                const PopupMenuItem(value: 'reload', child: ListTile(dense: true, leading: Icon(Icons.refresh), title: Text('Reload'))),
               ],
             ),
           ],
         ),
         body: _loading
-            ? const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [CircularProgressIndicator(color: kRPrimary), SizedBox(height: 14), Text('Building the report card…', style: TextStyle(color: kRMuted))]))
+            ? const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [CircularProgressIndicator(color: kRPrimary), SizedBox(height: 14), Text('Opening the report card…', style: TextStyle(color: kRMuted))]))
             : _error != null
                 ? Center(
                     child: Padding(
@@ -118,7 +137,7 @@ class _FlutterStudentResultPdfScreenState extends State<FlutterStudentResultPdfS
                       ]),
                     ),
                   )
-                : TemplatePdfView(bytes: _bytes!, fileName: 'Result_${widget.studentName}'),
+                : TemplateWebView(html: _html!),
       ),
     );
   }

@@ -39,3 +39,12 @@ class TemplatePdfView extends StatelessWidget {
     );
   }
 }
+
+/// The optional "save as PDF" step. It can be slow or fail on some phones, so it has a time limit and returns null instead of hanging.
+Future<Uint8List?> templateHtmlToPdfSafe(String html, {Duration limit = const Duration(seconds: 45)}) async {
+  try {
+    return await templateHtmlToPdf(html).timeout(limit);
+  } catch (_) {
+    return null;
+  }
+}

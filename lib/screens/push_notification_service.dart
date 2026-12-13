@@ -17,6 +17,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show Color;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -187,7 +188,8 @@ class PushNotificationService {
 
   // ───────────────────────────── internals ─────────────────────────────
   Future<void> _initLocal() async {
-    const android = AndroidInitializationSettings('@mipmap/launcher_icon');
+    // small status-bar icon = the white SchoolsMirror "S" (res/drawable-*/ic_stat_notification.png)
+    const android = AndroidInitializationSettings('ic_stat_notification');
     const ios = DarwinInitializationSettings(
         requestAlertPermission: false, requestBadgePermission: false, requestSoundPermission: false);
     await _local.initialize(
@@ -221,7 +223,12 @@ class PushNotificationService {
         body,
         const NotificationDetails(
           android: AndroidNotificationDetails(kPushChannelId, kPushChannelName,
-              importance: Importance.high, priority: Priority.high),
+              importance: Importance.high,
+              priority: Priority.high,
+              icon: 'ic_stat_notification',
+              color: Color(0xFF12A9E0),
+              // the full-colour SchoolsMirror logo beside the text (res/drawable-nodpi/ic_logo_large.png)
+              largeIcon: DrawableResourceAndroidBitmap('ic_logo_large')),
           iOS: DarwinNotificationDetails(),
         ),
         payload: jsonEncode(message.data),

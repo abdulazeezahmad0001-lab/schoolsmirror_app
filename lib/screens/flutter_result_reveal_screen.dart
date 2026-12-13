@@ -17,7 +17,10 @@ import 'flutter_result_common.dart';
 class _RevealCard {
   final String icon, label, value;
   final Color color;
-  const _RevealCard(this.icon, this.label, this.value, this.color);
+  /// when set, this picture (the student's photo / the school's logo) is shown instead of the emoji
+  final String imageUrl;
+  final bool contain; // true for a logo (fit whole), false for a photo (fill the circle)
+  const _RevealCard(this.icon, this.label, this.value, this.color, {this.imageUrl = '', this.contain = false});
 }
 
 class FlutterResultRevealScreen extends StatefulWidget {
@@ -66,8 +69,8 @@ class _FlutterResultRevealScreenState extends State<FlutterResultRevealScreen> w
     final weakAdvice = rMaps(widget.card['weak_advice']);
     final motivation = '${widget.card['motivation'] ?? ''}'.trim();
     _cards = [
-      _RevealCard('👤', 'Full Name', '${_student['fullname'] ?? ''}', const Color(0xFF00E5FF)),
-      _RevealCard('🏫', 'School', '${_school['name'] ?? ''}', const Color(0xFFB388FF)),
+      _RevealCard('👤', 'Full Name', '${_student['fullname'] ?? ''}', const Color(0xFF00E5FF), imageUrl: '${_student['photo_url'] ?? ''}'),
+      _RevealCard('🏫', 'School', '${_school['name'] ?? ''}', const Color(0xFFB388FF), imageUrl: '${_school['logo_url'] ?? ''}', contain: true),
       _RevealCard('📚', 'Class', '${_student['class_name'] ?? ''}', const Color(0xFF69F0AE)),
       _RevealCard('📅', 'Session', '${widget.card['session_name'] ?? ''}', const Color(0xFFFFD740)),
       _RevealCard('📋', 'Term', '${widget.card['term_name'] ?? ''}', const Color(0xFFFF6E40)),
@@ -190,11 +193,45 @@ class _FlutterResultRevealScreenState extends State<FlutterResultRevealScreen> w
     );
   }
 
+  /// the big picture on a card: the student's photo / the school's logo when there is one, otherwise the emoji
+  Widget _cardIcon(_RevealCard c) {
+    final emoji = Text(c.icon, style: const TextStyle(fontSize: 54));
+    if (c.imageUrl.trim().isEmpty) return emoji;
+    return Container(
+      width: 108,
+      height: 108,
+      padding: EdgeInsets.all(c.contain ? 10 : 0),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: c.contain ? Colors.white : const Color(0xFF1E1B4B), border: Border.all(color: c.color, width: 3), boxShadow: [BoxShadow(color: c.color.withOpacity(0.45), blurRadius: 26)]),
+      clipBehavior: Clip.antiAlias,
+      child: ClipOval(
+        child: Image.network(
+          c.imageUrl,
+          fit: c.contain ? BoxFit.contain : BoxFit.cover,
+          width: 108,
+          height: 108,
+          errorBuilder: (_, __, ___) => Center(child: Text(c.icon, style: const TextStyle(fontSize: 48))),
+          loadingBuilder: (ctx, child, prog) => prog == null ? child : const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
+        ),
+      ),
+    );
+  }
+
   Widget _header() => Padding(
         padding: const EdgeInsets.fromLTRB(48, 8, 48, 6),
         child: Column(children: [
           Text('RESULT REVEAL', style: TextStyle(fontSize: 10.5, color: Colors.white.withOpacity(0.35), fontWeight: FontWeight.w700, letterSpacing: 3)),
           const SizedBox(height: 2),
+          if ('${_school['logo_url'] ?? ''}'.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Container(
+                width: 46,
+                height: 46,
+                padding: const EdgeInsets.all(4),
+                decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
+                child: ClipOval(child: Image.network('${_school['logo_url']}', fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.school_rounded, color: Color(0xFF4FACFE)))),
+              ),
+            ),
           Text('${_school['name'] ?? ''}'.toUpperCase(),
               textAlign: TextAlign.center,
               maxLines: 2,
@@ -293,7 +330,7 @@ class _FlutterResultRevealScreenState extends State<FlutterResultRevealScreen> w
                 boxShadow: [BoxShadow(color: c.color.withOpacity(0.3), blurRadius: 40, spreadRadius: 1)],
               ),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Text(c.icon, style: const TextStyle(fontSize: 54)),
+                _cardIcon(c),
                 const SizedBox(height: 12),
                 Text(c.label.toUpperCase(), style: TextStyle(fontSize: 12.5, letterSpacing: 3, color: Colors.white.withOpacity(0.55), fontWeight: FontWeight.w700)),
                 const SizedBox(height: 10),

@@ -96,13 +96,32 @@ class ApiClient {
     return r;
   }
 
+  /// why the last fingerprint call failed (shown to the user)
+  static String bioError = '';
+
   /// Switch fingerprint sign-in ON for the signed-in account on this phone. Returns the per-device token, or null.
   static Future<String?> biometricEnable(String deviceId) async {
+    bioError = '';
     await loadToken();
-    if (_token == null || _token!.isEmpty) return null;
+    if (_token == null || _token!.isEmpty) {
+      bioError = 'Please sign in again, then switch fingerprint on.';
+      return null;
+    }
     final r = await _post('flutter_biometric', {'action': 'enable', 'token': _token!, 'device_id': deviceId});
-    if (r['success'] == true && r['data'] is Map) return '${(r['data'] as Map)['bio_token'] ?? ''}'.isEmpty ? null : '${(r['data'] as Map)['bio_token']}';
+    if (r['success'] == true && r['data'] is Map) {
+      final t = '${(r['data'] as Map)['bio_token'] ?? ''}';
+      if (t.isNotEmpty) return t;
+    }
+    bioError = r['network_error'] == true ? noNetworkMessage : '${r['message'] ?? 'The school server could not turn fingerprint on.'}';
     return null;
+  }
+
+  /// Does the school server already have fingerprint sign-in ON for this account on this phone?
+  static Future<bool> biometricStatus(String deviceId) async {
+    await loadToken();
+    if (_token == null || _token!.isEmpty) return false;
+    final r = await _post('flutter_biometric', {'action': 'status', 'token': _token!, 'device_id': deviceId}, timeout: const Duration(seconds: 8));
+    return r['success'] == true && r['data'] is Map && (r['data'] as Map)['enabled'] == true;
   }
 
   /// Switch fingerprint sign-in OFF on the server for this phone (or [all] phones).

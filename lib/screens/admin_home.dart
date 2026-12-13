@@ -1176,9 +1176,9 @@ class _AdminHomeState extends State<AdminHome> {
                 child: Column(
                   children: [
                     _bankRow('Bank', bankName),
-                    Divider(height: 18, color: SM.glassLine),
+                    const Divider(height: 18, color: SM.glassLine),
                     _bankRow('Account Name', accountName),
-                    Divider(height: 18, color: SM.glassLine),
+                    const Divider(height: 18, color: SM.glassLine),
                     _bankRow('Account Number', accountNumber, copyable: true),
                   ],
                 ),
@@ -1369,6 +1369,13 @@ class _AdminHomeState extends State<AdminHome> {
   }
 
   // ── hero ──
+  /// the SCHOOL's logo (from the school's profile); the SchoolsMirror logo only while the school has none
+  Widget _schoolLogo() {
+    final url = smImgUrl('${_user['school_logo_url'] ?? ''}');
+    if (url.isEmpty) return const SmLogoImage();
+    return SmKeepColors(child: Image.network(url, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const SmLogoImage()));
+  }
+
   Widget _hero() {
     final school = '${_user['schoolname'] ?? 'Your School'}';
     final who = '${_user['fullname'] ?? _user['name'] ?? ''}'.trim();
@@ -1407,7 +1414,7 @@ class _AdminHomeState extends State<AdminHome> {
               height: 74,
               padding: const EdgeInsets.all(9),
               decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: SM.a(Colors.black, .3), blurRadius: 16, offset: const Offset(0, 8))]),
-              child: ClipOval(child: const SmLogoImage()),
+              child: ClipOval(child: _schoolLogo()),
             ),
           ]),
         ),
@@ -1748,7 +1755,7 @@ class _AdminHomeState extends State<AdminHome> {
                   height: 58,
                   padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(shape: BoxShape.circle, gradient: const SweepGradient(colors: [Color(0xFFF7941D), Color(0xFFFF4D8D), Color(0xFF6C8CE0), Color(0xFF22D3EE), Color(0xFFF7941D)])),
-                  child: Container(padding: const EdgeInsets.all(7), decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: ClipOval(child: const SmLogoImage())),
+                  child: Container(padding: const EdgeInsets.all(7), decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: ClipOval(child: _schoolLogo())),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -2399,21 +2406,15 @@ class _FingerprintSwitchState extends State<_FingerprintSwitch> {
     }
     setState(() => _busy = true);
     try {
-      // 1) the phone checks it is really you
-      final scan = await BiometricService.authenticateDetailed(reason: 'Turn on fingerprint sign-in');
-      if (scan == BioResult.notEnrolled) {
-        if (mounted) smAlert(context, 'No fingerprint on this phone', 'Add a fingerprint in your phone Settings → Security, then switch this on again.', icon: Icons.fingerprint_rounded, color: SM.amber);
-        return;
-      }
-      if (scan != BioResult.success) {
-        if (mounted) smToast(context, 'Fingerprint not recognised.', kind: SmKind.error);
-        return;
-      }
-      // 2) the school server switches it on for your account (users.biometric_enabled) and gives this phone its own token
-      final done = await BiometricService.enable(login);
+      // the phone's fingerprint prompt appears first (place your finger), then the school server switches it on
+      final r = await BiometricService.enableWithFingerprint(login);
       if (!mounted) return;
-      if (!done) {
-        smToast(context, 'Could not turn on fingerprint. Check your connection and try again.', kind: SmKind.error);
+      if (!r.ok) {
+        if (r.needsPhoneSetup) {
+          smAlert(context, 'No fingerprint on this phone', r.message, icon: Icons.fingerprint_rounded, color: SM.amber);
+        } else {
+          smToast(context, r.message, kind: SmKind.error);
+        }
         return;
       }
       try {

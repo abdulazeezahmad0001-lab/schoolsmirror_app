@@ -20,6 +20,15 @@ class StoredCredentials {
 /// Result of asking the phone to check the owner's fingerprint.
 enum BioResult { success, failed, cancelled, notEnrolled, notAvailable, lockedOut, error }
 
+/// Outcome of "turn fingerprint sign-in on" (shown to the user as is).
+class BioEnable {
+  final bool ok;
+  final String message;
+  /// true when the phone has no fingerprint saved yet (the user must add one in the phone's Settings)
+  final bool needsPhoneSetup;
+  const BioEnable(this.ok, this.message, {this.needsPhoneSetup = false});
+}
+
 /// What this phone can do (used for the hints on the login page).
 enum BioSupport { unsupported, notEnrolledOnPhone, ready }
 
@@ -36,6 +45,38 @@ class BiometricService {
   static const _keyToken = 'bio_token';
   static const _keyEnrolled = 'bio_enrolled';
   static const _keyDevice = 'device_uid';
+  static const _fb = 'bio_fb_'; // fallback copy in the app's private preferences when the phone's secure storage misbehaves
+
+  static Future<void> _put(String key, String value) async {
+    var secureOk = false;
+    try {
+      await _storage.write(key: key, value: value).timeout(_t);
+      secureOk = true;
+    } catch (_) {}
+    // always keep a private copy too: some phones lose / time out the secure store, and then fingerprint would "forget" itself
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('$_fb$key', value);
+    } catch (_) {
+      if (!secureOk) rethrow;
+    }
+  }
+
+  static Future<String?> _get(String key) async {
+    try {
+      final v = await _storage.read(key: key).timeout(_t);
+      if (v != null && v.isNotEmpty) return v;
+    } catch (_) {}
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final v = prefs.getString('$_fb$key');
+      if (v != null && v.isNotEmpty) return v;
+    } catch (_) {}
+    return null;
+  }
+
+  /// why the last enable() failed
+  static String lastError = '';
 
   /// A random id for THIS install, created once. The server ties the fingerprint token to it.
   static Future<String> deviceId() async {
@@ -74,69 +115,105 @@ class BiometricService {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (prefs.getBool(_keyEnrolled) != true) return false;
-      return await _storage.containsKey(key: _keyToken).timeout(_t);
+      return (await _get(_keyToken)) != null;
     } catch (_) {
       return false;
     }
   }
 
-  /// Switch fingerprint sign-in ON for the account that is signed in right now.
-  /// The password is not needed or kept: the server gives this phone its own token. Returns false if it failed.
+  /// Switch fingerprint sign-in ON for the account that is signed in right now (no password needed or kept).
+  /// Returns false on failure; [lastError] says why.
   static Future<bool> enable(String login, [String? password]) async {
+    lastError = '';
     try {
       final dev = await deviceId();
       final token = await ApiClient.biometricEnable(dev);
-      if (token == null) return false;
-      await _storage.write(key: _keyLogin, value: login).timeout(_t);
-      await _storage.write(key: _keyToken, value: token).timeout(_t);
+      if (token == null) {
+        lastError = ApiClient.bioError;
+        return false;
+      }
+      await _put(_keyLogin, login);
+      await _put(_keyToken, token);
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_keyEnrolled, true);
       return true;
     } catch (_) {
+      lastError = 'This phone could not save the fingerprint setting.';
       return false;
     }
   }
 
-  /// The phone's own fingerprint / face check. The real prompt is used to find out whether a fingerprint exists.
-  static Future<BioResult> authenticateDetailed({String reason = 'Sign in to SchoolsMirror'}) async {
-    try {
-      final ok = await _auth.authenticate(
-        localizedReason: reason,
-        options: const AuthenticationOptions(stickyAuth: true, biometricOnly: true),
-      );
-      return ok ? BioResult.success : BioResult.failed;
-    } on PlatformException catch (e) {
-      switch (e.code) {
-        case 'NotEnrolled':
-        case 'PasscodeNotSet':
-          return BioResult.notEnrolled;
-        case 'NotAvailable':
-          return BioResult.notAvailable;
-        case 'LockedOut':
-        case 'PermanentlyLockedOut':
-          return BioResult.lockedOut;
-        case 'auth_in_progress':
-          return BioResult.cancelled;
-        default:
-          return BioResult.error;
-      }
-    } catch (_) {
-      return BioResult.error;
+  /// Like Opay / banking apps: the phone's fingerprint prompt appears FIRST (place your finger), and only when it
+  /// passes does the school server switch fingerprint sign-in on. Phones with only a screen lock use that instead.
+  static Future<BioEnable> enableWithFingerprint(String login) async {
+    final scan = await authenticateDetailed(reason: 'Place your finger on the sensor to turn on fingerprint sign-in', allowDeviceLock: true);
+    switch (scan) {
+      case BioResult.success:
+        break;
+      case BioResult.notEnrolled:
+        return const BioEnable(false, 'No fingerprint is saved on this phone. Add one in Settings → Security, then try again.', needsPhoneSetup: true);
+      case BioResult.notAvailable:
+        return const BioEnable(false, 'Fingerprint is not available on this phone.');
+      case BioResult.lockedOut:
+        return const BioEnable(false, 'Too many tries. Wait a moment and try again.');
+      case BioResult.error:
+        return const BioEnable(false, 'The fingerprint could not be checked on this phone.');
+      default:
+        return const BioEnable(false, 'Fingerprint was not recognised. Please try again.');
     }
+    final ok = await enable(login);
+    return ok ? const BioEnable(true, 'Fingerprint sign-in is on.') : BioEnable(false, lastError.isEmpty ? 'Could not turn on fingerprint. Check your internet and try again.' : lastError);
   }
 
-  static Future<bool> authenticate({String reason = 'Sign in to SchoolsMirror'}) async => (await authenticateDetailed(reason: reason)) == BioResult.success;
+  /// The phone's own fingerprint / face check. The real prompt is used to find out whether a fingerprint exists.
+  /// With [allowDeviceLock] a phone that has NO fingerprint hardware / enrolment can use its screen lock (PIN / pattern).
+  static Future<BioResult> authenticateDetailed({String reason = 'Sign in to SchoolsMirror', bool allowDeviceLock = false}) async {
+    Future<BioResult> attempt(bool biometricOnly) async {
+      try {
+        final ok = await _auth.authenticate(
+          localizedReason: reason,
+          options: AuthenticationOptions(stickyAuth: true, biometricOnly: biometricOnly),
+        );
+        return ok ? BioResult.success : BioResult.failed;
+      } on PlatformException catch (e) {
+        switch (e.code) {
+          case 'NotEnrolled':
+          case 'PasscodeNotSet':
+            return BioResult.notEnrolled;
+          case 'NotAvailable':
+            return BioResult.notAvailable;
+          case 'LockedOut':
+          case 'PermanentlyLockedOut':
+            return BioResult.lockedOut;
+          case 'auth_in_progress':
+            return BioResult.cancelled;
+          default:
+            return BioResult.error;
+        }
+      } catch (_) {
+        return BioResult.error;
+      }
+    }
+
+    final first = await attempt(true);
+    if (!allowDeviceLock || (first != BioResult.notEnrolled && first != BioResult.notAvailable)) return first;
+    try {
+      if (!await _auth.isDeviceSupported().timeout(_t)) return first;
+    } catch (_) {
+      return first;
+    }
+    final second = await attempt(false); // screen lock instead of a fingerprint
+    return second == BioResult.notEnrolled ? first : second;
+  }
+
+  static Future<bool> authenticate({String reason = 'Sign in to SchoolsMirror'}) async => (await authenticateDetailed(reason: reason, allowDeviceLock: true)) == BioResult.success;
 
   /// Only call this AFTER the fingerprint check passed
   static Future<StoredCredentials?> retrieveCredentials() async {
-    try {
-      final login = await _storage.read(key: _keyLogin).timeout(_t);
-      final token = await _storage.read(key: _keyToken).timeout(_t);
-      if (login == null || token == null || login.isEmpty || token.isEmpty) return null;
-      return StoredCredentials(login, token);
-    } catch (_) {
-      return null;
-    }
+    final login = await _get(_keyLogin);
+    final token = await _get(_keyToken);
+    if (login == null || token == null) return null;
+    return StoredCredentials(login, token);
   }
 
   /// Switch fingerprint sign-in OFF: tells the server, then wipes this phone's token.
@@ -155,6 +232,8 @@ class BiometricService {
     } catch (_) {}
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('$_fb$_keyLogin');
+      await prefs.remove('$_fb$_keyToken');
       await prefs.setBool(_keyEnrolled, false);
     } catch (_) {}
   }

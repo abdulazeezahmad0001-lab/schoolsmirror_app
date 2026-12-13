@@ -245,23 +245,14 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
       if (mounted) smToast(context, 'Please log out and sign in with your password once, then turn fingerprint on.', kind: SmKind.warn);
       return;
     }
-    // 1) the phone checks it is really you, 2) the school server switches it on for your account
-    final scan = await BiometricService.authenticateDetailed(reason: 'Turn on fingerprint login');
-    if (scan == BioResult.notEnrolled) {
-      if (mounted) smToast(context, 'Add a fingerprint in your phone Settings → Security first.', kind: SmKind.warn);
-      return;
-    }
-    if (scan != BioResult.success) {
-      if (mounted) smToast(context, 'Fingerprint not recognised.', kind: SmKind.error);
-      return;
-    }
-    final done = await BiometricService.enable(last.id);
+    // the phone's fingerprint prompt appears first (place your finger), then the school server switches it on
+    final r = await BiometricService.enableWithFingerprint(last.id);
     if (!mounted) return;
-    if (done) {
+    if (r.ok) {
       setState(() => _bioOn = true);
       smToast(context, 'Fingerprint login is on.');
     } else {
-      smToast(context, 'Could not turn on fingerprint. Check your internet.', kind: SmKind.error);
+      smToast(context, r.message, kind: SmKind.warn);
     }
   }
 

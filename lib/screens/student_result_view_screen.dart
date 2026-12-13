@@ -15,6 +15,7 @@ import 'student_api.dart' show StudentCache;
 import 'student_result_api.dart';
 import 'flutter_result_reveal_screen.dart';
 import 'result_template_pdf.dart';
+import 'result_template_web.dart';
 
 class StudentResultViewScreen extends StatefulWidget {
   final String token, title;
@@ -32,7 +33,7 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
   int _tab = 1; // 1 = quick view (default, fast), 0 = report card in the admin's template (built only when tapped)
   bool _tplLoading = false;
   String? _tplError;
-  Uint8List? _tplBytes;
+  String? _tplHtml; // the website's own page for this result (the admin's template)
 
   String get _cacheKey => 'result_${widget.sessionId}_${widget.termId}';
 
@@ -93,20 +94,28 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
       });
       return;
     }
-    try {
-      final bytes = await templateHtmlToPdf(srStr(srMap(r['data'])['html'])).timeout(const Duration(seconds: 75));
-      if (!mounted) return;
-      setState(() {
-        _tplBytes = bytes;
-        _tplLoading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _tplLoading = false;
-        _tplError = 'The report card could not be built on this phone. Use the Quick view or the slides — both show the same result.';
-      });
+    final html = srStr(srMap(r['data'])['html']);
+    setState(() {
+      _tplHtml = html.isEmpty ? null : html;
+      _tplLoading = false;
+      if (html.isEmpty) _tplError = 'The report card came back empty. Use the Quick view or the slides — both show the same result.';
+    });
+  }
+
+  /// optional: the template page saved as a PDF (can take a while; falls back to the standard PDF)
+  Future<void> _saveTemplatePdf() async {
+    final html = _tplHtml;
+    if (html == null || _pdfBusy) return;
+    setState(() => _pdfBusy = true);
+    final bytes = await templateHtmlToPdfSafe(html);
+    if (!mounted) return;
+    setState(() => _pdfBusy = false);
+    if (bytes == null) {
+      smToast(context, 'This phone could not make the template PDF. The PDF button at the top has the same result.', kind: SmKind.warn);
+      return;
     }
+    final name = 'Result_${srStr(srMap(_d['student'])['fullname'])}_${srStr(srMap(_d['term'])['term_name'])}.pdf'.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_');
+    await Printing.sharePdf(bytes: bytes, filename: name);
   }
 
   Future<void> _pdf() async {
@@ -210,7 +219,7 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
       onTap: () {
         setState(() => _tab = i);
         // the report card (website template -> PDF) takes longer, so it is only built when asked for
-        if (i == 0 && _tplBytes == null && !_tplLoading) _loadTemplate();
+        if (i == 0 && _tplHtml == null && !_tplLoading) _loadTemplate();
       },
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 11),
@@ -224,16 +233,24 @@ class _StudentResultViewScreenState extends State<StudentResultViewScreen> {
     );
   }
 
-  /// the result drawn with the template the admin chose — the website's own design, as a PDF
+  /// the result drawn with the template the admin chose: the website's own page, shown directly (fast)
   Widget _templateView() {
-    if (_tplBytes != null) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        child: ClipRRect(borderRadius: BorderRadius.circular(18), child: TemplatePdfView(bytes: _tplBytes!, fileName: 'Result_${srStr(srMap(_d['student'])['fullname'])}_${srStr(srMap(_d['term'])['term_name'])}_${srStr(srMap(_d['term'])['session_name'])}')),
-      );
+    if (_tplHtml != null) {
+      return Column(children: [
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+            child: ClipRRect(borderRadius: BorderRadius.circular(16), child: TemplateWebView(html: _tplHtml!)),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: SmButton(label: _pdfBusy ? 'Preparing PDF…' : 'Save this report card as PDF', icon: Icons.picture_as_pdf_rounded, onTap: _pdfBusy ? null : _saveTemplatePdf),
+        ),
+      ]);
     }
-    if (_tplLoading) return const Center(child: SmLogoLoader(size: 100, label: 'Building your report card… this can take up to a minute'));
-    if (_tplError == null && _tplBytes == null) return Center(child: Padding(padding: const EdgeInsets.all(24), child: SmButton(label: 'Build the report card', icon: Icons.description_rounded, onTap: _loadTemplate)));
+    if (_tplLoading) return const Center(child: SmLogoLoader(size: 100, label: 'Opening your report card…'));
+    if (_tplError == null) return Center(child: Padding(padding: const EdgeInsets.all(24), child: SmButton(label: 'Open the report card', icon: Icons.description_rounded, onTap: _loadTemplate)));
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),

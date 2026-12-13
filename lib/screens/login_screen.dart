@@ -137,26 +137,40 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     // never let phone storage hold up signing in: remember the user in the background
     unawaited(AppFlags.saveLastLogin(id: login, name: name.isNotEmpty ? name : (_last.id == login ? _last.name : ''), role: role).timeout(const Duration(seconds: 5), onTimeout: () {}).catchError((_) {}));
 
-    // new to fingerprint: ask once the password has been proven right (unless the user switched it off on purpose)
+    // fingerprint sign-in: offered once, the Opay way (the phone's fingerprint prompt appears when you tap Enable)
     if (!viaBio && _bioSupport != BioSupport.unsupported && !_bioEnrolled && mounted) {
-      var declined = false;
+      var serverOn = false;
       try {
-        declined = await AppFlags.bioPromptDeclined().timeout(const Duration(seconds: 3));
+        serverOn = await ApiClient.biometricStatus(await BiometricService.deviceId());
       } catch (_) {}
-      if (!declined && mounted) {
-        final yes = await smConfirm(context, 'Use fingerprint next time?',
-            'Sign in faster with your fingerprint. Your password is NOT saved on the phone — the school server checks it. You can switch this off any time in Settings → Security.',
-            yes: 'Enable', no: 'Not now', icon: Icons.fingerprint_rounded);
-        if (yes == true) {
-          final done = await BiometricService.enable(login);
-          if (done) {
-            _bioEnrolled = true;
-            unawaited(AppFlags.setBioPromptDeclined(false).catchError((_) {}));
-          } else if (mounted) {
-            smToast(context, 'Could not turn on fingerprint. You can try again from Settings → Security.', kind: SmKind.warn);
+      if (serverOn) {
+        // the school server already has it ON for this phone (the phone only lost its copy): restore it quietly, no pop-up
+        if (await BiometricService.enable(login)) _bioEnrolled = true;
+      } else {
+        var declined = false;
+        try {
+          declined = await AppFlags.bioPromptDeclined().timeout(const Duration(seconds: 3));
+        } catch (_) {}
+        if (!declined && mounted) {
+          final yes = await smConfirm(context, 'Use fingerprint next time?',
+              'Sign in faster with your fingerprint. Your password is NOT saved on the phone — the school server checks it. You can switch this off any time in Settings → Security.',
+              yes: 'Enable', no: 'Not now', icon: Icons.fingerprint_rounded);
+          if (yes == true && mounted) {
+            final r = await BiometricService.enableWithFingerprint(login);
+            if (r.ok) {
+              _bioEnrolled = true;
+              unawaited(AppFlags.setBioPromptDeclined(false).catchError((_) {}));
+              if (mounted) smToast(context, 'Fingerprint sign-in is on.');
+            } else if (mounted) {
+              if (r.needsPhoneSetup) {
+                await smAlert(context, 'No fingerprint on this phone', r.message, icon: Icons.fingerprint_rounded, color: SM.amber);
+              } else {
+                smToast(context, r.message, kind: SmKind.warn);
+              }
+            }
+          } else if (yes == false) {
+            unawaited(AppFlags.setBioPromptDeclined(true).catchError((_) {}));
           }
-        } else if (yes == false) {
-          unawaited(AppFlags.setBioPromptDeclined(true).catchError((_) {}));
         }
       }
     }
@@ -195,7 +209,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     var navigated = false;
     try {
       // 1) the phone checks the owner's fingerprint
-      final scan = await BiometricService.authenticateDetailed().timeout(const Duration(seconds: 60));
+      final scan = await BiometricService.authenticateDetailed(allowDeviceLock: true).timeout(const Duration(seconds: 60));
       if (scan != BioResult.success) {
         if (!mounted) return;
         switch (scan) {
